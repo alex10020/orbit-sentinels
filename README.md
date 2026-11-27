@@ -74,10 +74,11 @@ cp .env.example .env           # then fill in your Space-Track credentials
 
 python main.py                 # 10-minute smoke test, first 1,000 objects
 python main.py --full          # full 72-hour forecast over the LEO catalog
+python console.py --open       # interactive 3D console   -> console.html
 python visualize.py --open     # static 3D encounter map  -> index.html
 python simulate.py --open      # animated orbital playback -> simulation.html
 python report.py --open        # engine evidence & results -> results.html
-python test_sentinel.py        # 28 correctness tests, no pytest required
+python test_sentinel.py        # 34 correctness tests, no pytest required
 ```
 
 ### Useful invocations
@@ -108,6 +109,8 @@ orbit-sentinels/
 ├── validator.py       Accuracy benchmarking of the screen
 ├── logger.py          Profiling, alert tables, pandas/JSON/CSV output
 ├── main.py            Pipeline orchestrator and CLI
+├── console.py         Interactive 3D console (globe, playback, avoidance) -> console.html
+├── web/               Console page, its JS, the avoidance planner and vendored libraries
 ├── visualize.py       Plotly 3D globe of encounters -> index.html
 ├── simulate.py        Animated orbital playback -> simulation.html
 ├── report.py          Evidence + validation dashboard -> results.html
@@ -193,14 +196,70 @@ polishes the closest encounters against true SGP4 geometry (below).
 
 ## Seeing the results
 
-Three HTML pages, each answering a different question. All are generated
-locally and open straight in a browser.
+Four HTML pages. All are generated locally, are a single standalone file, and
+open straight in a browser with no server and no network.
 
 | Command | Output | What it shows |
 |---|---|---|
-| `python report.py --open` | `results.html` | **Start here.** The numbers and the proof behind them |
+| `python console.py --open` | `console.html` | **The interactive console.** Globe, playback, conjunctions and avoidance in one 3D interface |
+| `python report.py --open` | `results.html` | The numbers and the proof behind them |
 | `python visualize.py --open` | `index.html` | *Where* conjunctions happen &mdash; static 3D map |
 | `python simulate.py --open` | `simulation.html` | *How* they happen &mdash; animated orbits, play/pause |
+
+### `console.html` &mdash; the Sentinel Console
+
+One interactive 3D interface for the whole forecast, built for this project
+rather than on a GIS stack (three.js and satellite.js are inlined, nothing
+else is needed):
+
+- **Globe and playback.** The whole screened catalog (~30,000 objects) moves
+  on a rotating, sunlit Earth from real time up to an hour per second, across
+  the full forecast window. Layers toggle payloads, rocket bodies and debris.
+- **Conjunctions.** Each encounter flashes at its TCA, coloured by miss
+  distance. A timeline of encounter density can be scrubbed, and a linked
+  table can be filtered by miss distance, debris, speed and name. Clicking an
+  encounter (in the table or on the globe) flies the camera to it, draws both
+  orbits, plots range against time and pauses at closest approach.
+- **Avoidance maneuver planner** (`web/avoidance.js`). For the selected
+  encounter it finds the cheapest single impulsive burn that lifts the miss
+  distance to a target (0.5–5 km). It searches the six RTN directions at lead
+  times of ½, 1, 2 and 4 orbits. The plan shows as a table (earlier burns cost
+  less), a post-burn track in 3D, a post-burn range curve, and an
+  encounter-plane chart. Direction, lead time and Δv can also be set by hand.
+  It defaults to maneuvering the payload, and says so when neither object can
+  maneuver.
+
+**How it stays fast and correct.** The page does not hold precomputed frames.
+It gets the element sets and propagates them in the browser with
+[satellite.js](https://github.com/shashwatak/satellite-js), a port of the same
+Vallado SGP4 code that python-sgp4 wraps, inside a Web Worker. The GPU
+extrapolates each object between worker updates. On load, the page
+re-propagates a sample of objects that `console.py` embedded python-sgp4
+positions for, and the header shows the worst disagreement (typically under a
+metre). The conjunctions are not recomputed: they come from
+`conjunction_alerts.csv` exactly as `main.py` wrote them.
+
+**How the avoidance planner works.** It takes the maneuvering object's SGP4
+state at the burn, adds the Δv, and integrates the burned and unburned states
+side by side (two-body + J2, RK4, 5 s steps). The difference between them is
+the burn's displacement, which is added to the SGP4 track, so force-model
+error largely cancels. The search uses the burn's linear response. Every
+recommended burn is then checked with a full nonlinear integration and an
+exact-SGP4 closest-approach search. The tests in `web/avoidance.test.js`
+compare the integrator with the Clohessy-Wiltshire solution and the
+closest-approach search with brute force. *Limits:* single impulsive burns
+only. The post-burn track is not re-screened against the rest of the catalog,
+and there is no covariance or probability of collision, since public element
+sets carry none.
+
+```bash
+python console.py --open                        # latest run, closest 25,000 encounters
+python console.py --limit 0 --output docs/console.html
+```
+
+`--limit` caps the encounters embedded in the page (closest first). The page
+also embeds every screened object's element set, about 7 MB for a full LEO
+catalog.
 
 ### `results.html` &mdash; the evidence report
 
@@ -248,6 +307,11 @@ Nothing is hidden in the HTML. Everything comes from files you can open:
 - `logs/run_summary_<run>.json` &mdash; throughput, stage profile, metrics
 - `logs/validation_<run>.json` &mdash; the validation metrics in full
 - `logs/sentinel_<run>.log` &mdash; the complete run transcript
+
+The console bundles [three.js](https://threejs.org) r149 and satellite.js 5.0.0
+(both MIT) and Natural Earth 1:110m land outlines via
+[world-atlas](https://github.com/topojson/world-atlas) (public domain) in
+`web/vendor/`.
 
 ---
 

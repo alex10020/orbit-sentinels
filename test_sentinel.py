@@ -556,6 +556,85 @@ def test_out_of_scope_cdms_are_not_counted_as_misses():
     assert report.considered_cdms == 0 and report.missed_cdms == 0
 
 
+# --------------------------------------------------------------------------- #
+# Sentinel Console (console.py + web/)
+# --------------------------------------------------------------------------- #
+def _alert_frame(*stamps: str):
+    import pandas as pd
+
+    frame = pd.DataFrame({"tca_utc": list(stamps)})
+    frame["tca"] = pd.to_datetime(frame["tca_utc"], utc=True, format="ISO8601")
+    return frame
+
+
+def test_console_window_keeps_refined_tca_just_before_start():
+    """Refinement can move a TCA seconds before the window; the window must
+    widen by that much, not snap back to the whole hour."""
+    import console
+
+    summary = {"window_start_utc": "2026-09-18T14:00:00+00:00", "window_hours": 6}
+    start, hours = console.resolve_window(
+        summary, _alert_frame("2026-09-18 13:59:58.4", "2026-09-18 19:00:00")
+    )
+    assert start == datetime(2026, 9, 18, 13, 59, tzinfo=timezone.utc)
+    assert abs(hours - (6 + 1 / 60)) < 1e-9
+
+
+def test_console_window_from_summary_alone():
+    import console
+
+    summary = {"window_start_utc": "2026-09-18T14:00:00+00:00", "window_hours": 72}
+    start, hours = console.resolve_window(summary, _alert_frame("2026-09-19 10:00:00"))
+    assert start == datetime(2026, 9, 18, 14, tzinfo=timezone.utc)
+    assert hours == 72
+
+
+def test_console_reference_positions_skip_escaped_objects():
+    """The in-page SGP4 check must compare only physically plausible orbits."""
+    import console
+
+    good = _make_object(25544)
+    start = good.epoch_datetime + timedelta(hours=1)
+    ref = console.reference_positions([good], start)
+    assert ref["index"] == [0]
+    r = math.hypot(*ref["pos"][0])
+    assert console.PLAUSIBLE_RADIUS_KM[0] < r < console.PLAUSIBLE_RADIUS_KM[1]
+
+
+def test_console_land_rings_are_closed_lon_lat():
+    import console
+
+    rings = console.decode_land(console.VENDOR_DIR / "land-110m.json")
+    assert len(rings) > 100
+    for ring in rings:
+        assert all(-180.01 <= lon <= 180.01 and -90.01 <= lat <= 90.01 for lon, lat in ring)
+        assert math.dist(ring[0], ring[-1]) < 0.1
+
+
+def test_console_page_inlines_everything():
+    import console
+
+    data = {"meta": {}, "note": "</script><b>"}
+    page = console.build_page(data)
+    assert "/*__" not in page, "a template marker was left unfilled"
+    assert "<\\/script><b>" in page and "</script><b>" not in page
+    assert "Encounter" in page and "Avoidance" in page
+
+
+def test_avoidance_planner_js():
+    """Runs web/avoidance.test.js; skipped when Node.js is not installed."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("      (skipped: Node.js not installed)")
+        return
+    script = config.BASE_DIR / "web" / "avoidance.test.js"
+    result = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 if __name__ == "__main__":
     import multiprocessing as mp
     import sys
