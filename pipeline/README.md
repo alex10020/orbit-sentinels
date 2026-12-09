@@ -78,6 +78,26 @@ public CDMs. For the 9 December run, no σ reproduces the CDM values: 20 of
 the 23 matched CDM PCs are above our `pc_max`, and the rankings do not agree.
 The method, assumptions and references are in the docstring of `pc.py`.
 
+**Opening it in SSMS.** SSMS cannot open PostgreSQL, so `export_mssql.py`
+exports the database for SQL Server. It only reads PostgreSQL.
+
+```
+python pipeline/pg/export_mssql.py      # writes pipeline/db/export_v2/
+```
+
+It writes one CSV per table and `orbital_sentinel_v2_mssql.sql`. Copy the `csv`
+folder to a place your Windows account can read, set `@csv_dir` in the script and
+run it in SSMS (SQL Server 2017 or newer). The script creates the database
+`orbital_sentinel_v2` with the same keys, foreign keys and checks, loads the CSVs,
+generates the forecast time grid in SQL and rebuilds the five views. It then
+compares row counts, view counts, the time grids and the sums of miss distances
+and Pc per run with the values PostgreSQL had at export time, and ends with
+`ALL CHECKS PASSED` when they all match. The script header lists the type changes
+SQL Server forces (for example `TIMESTAMPTZ` becomes `DATETIMEOFFSET`). After the
+script has run, `BACKUP DATABASE orbital_sentinel_v2 TO DISK = '...' WITH
+COMPRESSION, CHECKSUM` makes a `.bak` that restores directly on the same SQL
+Server version or newer.
+
 ### Raw store (MongoDB)
 
 `pipeline/mongo/load_raw.py` keeps every landed file as it arrived, in a
