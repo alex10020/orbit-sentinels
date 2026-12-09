@@ -454,6 +454,8 @@ def connect() -> psycopg.Connection:
         if not admin.execute("SELECT 1 FROM pg_database WHERE datname=%s", (db,)).fetchone():
             admin.execute(f'CREATE DATABASE "{db}"')
             print(f"created database {db}")
+        # every session (pgAdmin, psql, this loader) shows timestamps in UTC, like the sources
+        admin.execute(f'ALTER DATABASE "{db}" SET timezone TO \'UTC\'')
     con = psycopg.connect(dbname=db)
     for f in ("01_schema.sql", "02_generated.sql"):
         con.execute((HERE / f).read_text(encoding="utf-8"))
