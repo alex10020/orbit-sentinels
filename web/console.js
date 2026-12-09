@@ -525,7 +525,7 @@
   };
   canvas.addEventListener("pointerup", endPointer);
   canvas.addEventListener("pointercancel", endPointer);
-  canvas.addEventListener("pointerleave", () => (tooltip.style.display = "none"));
+  canvas.addEventListener("pointerleave", () => { overCanvas = false; tooltip.style.display = "none"; });
   function zoomBy(f) {
     view.r = Math.min(120, Math.max(0.01, view.r * f));
     if (view.fly) view.fly.toR = null;
@@ -1515,11 +1515,14 @@
   // Picking (hover + click)
   // ------------------------------------------------------------------ //
   const tooltip = $("tooltip");
-  let pickQueued = null;
+  let pickQueued = null, overCanvas = false;
   function queuePick(e) {
+    overCanvas = true;
     if (pickQueued) { pickQueued.e = e; return; }
     pickQueued = { e };
-    setTimeout(() => { const ev = pickQueued.e; pickQueued = null; hover(ev); }, 40);
+    // skip the delayed pick if the pointer has left the globe meanwhile (onto a card, say),
+    // or the label would reappear after pointerleave hid it and stay there
+    setTimeout(() => { const ev = pickQueued.e; pickQueued = null; if (overCanvas) hover(ev); }, 40);
   }
   const projM = new THREE.Matrix4();
   function pick(clientX, clientY) {
