@@ -1,3 +1,5 @@
 # pipeline/pg (PostgreSQL version 2). Python 3.10 or newer, PostgreSQL 16 or newer.
 psycopg[binary]>=3.2      # PostgreSQL driver with COPY support
 python-dotenv>=1.0        # reads the PG* connection settings from .env
+numpy>=1.24               # pc.py: vectorised Pc
+scipy>=1.10               # pc.py: non-central chi-square CDF, Bessel functions, sigma fit

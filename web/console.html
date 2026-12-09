@@ -160,6 +160,39 @@
   #speeds .btn { padding: 3px 7px; font: 11px var(--mono); }
   #timeline { grid-column: 1 / span 2; width: 100%; height: 54px; display: block; cursor: ew-resize; }
 
+  /* ---------- orientation, culling, owners ---------- */
+  .pole { position: absolute; pointer-events: none; font: 700 12px var(--mono); color: var(--text);
+    transform: translate(-50%, -50%); text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  #cull { margin-top: 6px; font: 11px var(--mono); color: var(--muted); }
+  #layers .sep { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #layers .seg { display: flex; gap: 3px; margin: 2px 0 2px; }
+  #layers .seg .btn { padding: 2px 8px; font-size: 11px; }
+  #layers .hint { color: var(--faint); font-size: 10.5px; white-space: normal; max-width: 210px; }
+
+  /* ---------- dashboard ---------- */
+  #dash { position: absolute; inset: 0; z-index: 15; background: rgba(4, 6, 11, .95); overflow-y: auto;
+    padding: 16px 18px 24px; display: none; }
+  #dash.show { display: block; }
+  #dash .dhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 13px; }
+  #dash .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+  #dash .tile { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  #dash .tile.wide { grid-column: 1 / -1; }
+  #dash h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  #dash .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  #dash svg { display: block; max-width: 100%; height: auto; }
+  #dash table.mini { border-collapse: collapse; width: 100%; font: 11.5px var(--mono); margin-top: 8px; }
+  #dash table.mini th { color: var(--faint); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em;
+    text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  #dash table.mini td { padding: 4px 6px; border-bottom: 1px solid rgba(120,160,210,.06); }
+  #dash .r { text-align: right !important; }
+  #dash .chip { display: inline-block; font: 600 10.5px var(--mono); border: 1px solid; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  #dash .chk { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(120,160,210,.06);
+    font-size: 12px; align-items: start; }
+  #dash .stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #dash .big { font: 600 22px var(--mono); display: block; }
+  #dash small { color: var(--muted); font-size: 11px; }
+  #dash code { font-family: var(--mono); }
+
   @media (max-width: 860px) {
     #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto 1fr; }
     #panel { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
@@ -180,6 +213,7 @@
         <h1>Orbital <span>Sentinel</span> Console</h1>
         <div id="stats"></div>
         <div id="check"><span class="dot"></span><span id="checkText">Verifying browser SGP4 against the engine…</span></div>
+        <div id="cull"></div>
       </div>
       <div class="card" id="layers"></div>
     </div>
@@ -193,6 +227,8 @@
       <span><i class="sw" style="background:var(--burn)"></i>post-burn</span>
       <span style="color:var(--faint)">encounter flashes at TCA</span>
     </div>
+    <div class="pole" id="poleN">N</div><div class="pole" id="poleS">S</div>
+    <div id="dash"></div>
     <div id="citation">Orbital data: U.S. Space Command, via Space-Track.org</div>
   </div>
 
@@ -208,6 +244,7 @@
       <div id="speeds"></div>
       <button class="btn" id="follow" title="Keep the camera on the selection (F)">Follow</button>
       <button class="btn" id="reset" title="Back to the whole Earth (Esc)">Reset view</button>
+      <button class="btn" id="dashBtn" title="Forecast, validation, Pc and avoidance results (D)">Dashboard</button>
     </div>
     <canvas id="timeline"></canvas>
   </div>
@@ -231,7 +268,7 @@
       <canvas id="rangeChart"></canvas>
       <div id="detailNote"></div>
       <div id="avoid">
-        <h2><span>Avoidance maneuver</span></h2>
+        <h2><span>Avoidance maneuver · illustrative</span></h2>
         <div class="row">
           <label>Maneuver <select id="avMover"></select></label>
           <label>Target miss <select id="avTarget">
@@ -271,6 +308,8 @@
 <script>/*__THREE__*/</script>
 <script id="satellite-src">/*__SATELLITE__*/</script>
 <script>/*__AVOIDANCE__*/</script>
+<script>/*__BOIDS__*/</script>
+<script>/*__DASH__*/</script>
 <script>/*__DATA__*/</script>
 <script>/*__APP__*/</script>
 </body>

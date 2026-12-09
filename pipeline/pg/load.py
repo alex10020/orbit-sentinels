@@ -457,7 +457,9 @@ def connect() -> psycopg.Connection:
         # every session (pgAdmin, psql, this loader) shows timestamps in UTC, like the sources
         admin.execute(f'ALTER DATABASE "{db}" SET timezone TO \'UTC\'')
     con = psycopg.connect(dbname=db)
-    for f in ("01_schema.sql", "02_generated.sql"):
+    # 04_pc.sql only creates the (empty) pc_estimate table here, so validate.py runs on a fresh database;
+    # pc.py fills it, and V14 fails for any run it has not scored yet
+    for f in ("01_schema.sql", "02_generated.sql", "04_pc.sql"):
         con.execute((HERE / f).read_text(encoding="utf-8"))
     con.commit()
     return con

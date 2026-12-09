@@ -16,6 +16,12 @@ Replaces the split between ``index.html`` (where conjunctions happen) and
 
     python console.py --open
     python console.py --limit 50000 --output docs/console.html
+    python console.py --from-db --run 20261209T170441Z --open   # one engine run from PostgreSQL
+
+With ``--from-db`` the page is built from the database: the chosen engine run, its alerts with
+collision probability, and the catalog snapshot that run screened (never a newer one). The page
+then also carries the dashboard (2028 forecast, encounters per shell, validation results, Pc and
+the boids avoidance results) and country borders.
 
 How it stays fast: the page does not hold precomputed frames. It receives the
 element sets and propagates them in the browser with satellite.js, a port of
@@ -47,6 +53,7 @@ import pandas as pd
 from sgp4.api import jday
 
 import config
+import console_db
 from ingestion import SpaceObject, _read_cache, parse_records
 from logger import get_logger
 
@@ -191,9 +198,10 @@ def load_population(
 # --------------------------------------------------------------------------- #
 # Payload
 # --------------------------------------------------------------------------- #
-def objects_payload(objects: list[SpaceObject]) -> dict:
+def objects_payload(objects: list[SpaceObject], owner: list[int] | None = None) -> dict:
     """Column arrays, so the page parses one compact JSON blob."""
     return {
+        "owner": owner or [0] * len(objects),
         "norad": [o.norad_id for o in objects],
         "name": [o.name for o in objects],
         "type": [TYPE_CODES.get(o.object_type, OTHER_TYPE) for o in objects],
@@ -226,7 +234,16 @@ def alerts_payload(alerts: pd.DataFrame, start: datetime) -> dict:
         "y": col("y_km", 2),
         "z": col("z_km", 2),
         "refined": [bool(v) for v in refined],
+        # collision probability (sigma 1 km), 3 significant digits; None where not computed
+        "pc": sig(alerts, "pc"),
+        "pcmax": sig(alerts, "pc_max"),
     }
+
+
+def sig(frame: pd.DataFrame, name: str) -> list:
+    if name not in frame:
+        return [None] * len(frame)
+    return [None if pd.isna(v) else float(f"{float(v):.3g}") for v in frame[name]]
 
 
 def reference_positions(objects: list[SpaceObject], start: datetime) -> dict:
@@ -284,6 +301,9 @@ def run_meta(summary: dict | None, start: datetime, hours: float,
              n_objects: int, n_alerts_total: int, n_alerts_shown: int) -> dict:
     s = summary or {}
     return {
+        "run_id": s.get("engine_run_id"),
+        "snapshot_id": s.get("snapshot_id"),
+        "screening_speed_km_s": s.get("screening_speed_km_s"),
         "start_ms": int(start.timestamp() * 1000),
         "hours": hours,
         "objects": n_objects,
@@ -312,6 +332,10 @@ def build_page(data: dict) -> str:
         "/*__THREE__*/": _script_safe((VENDOR_DIR / "three.min.js").read_text(encoding="utf-8")),
         "/*__SATELLITE__*/": _script_safe((VENDOR_DIR / "satellite.min.js").read_text(encoding="utf-8")),
         "/*__AVOIDANCE__*/": _script_safe((WEB_DIR / "avoidance.js").read_text(encoding="utf-8")),
+        # boids avoidance layer (analysis/boids + web/boids.js); the page hides the layer without it
+        "/*__BOIDS__*/": _script_safe((WEB_DIR / "boids.js").read_text(encoding="utf-8"))
+        if (WEB_DIR / "boids.js").exists() else "window.Boids = null;",
+        "/*__DASH__*/": _script_safe((WEB_DIR / "dashboard.js").read_text(encoding="utf-8")),
         "/*__APP__*/": _script_safe((WEB_DIR / "console.js").read_text(encoding="utf-8")),
         "/*__DATA__*/": "window.SENTINEL = " + _script_safe(
             json.dumps(data, separators=(",", ":"), allow_nan=False)
@@ -342,16 +366,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output", default="console.html",
                         help="Output page (default: console.html).")
     parser.add_argument("--open", action="store_true", help="Open the page when done.")
+    parser.add_argument("--from-db", action="store_true",
+                        help="Build from the PostgreSQL database (pipeline/pg) instead of the CSV and cache.")
+    parser.add_argument("--run", default=None,
+                        help="Engine run id for --from-db (default: the latest run in the database).")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
-    summary = (json.loads(Path(args.summary).read_text(encoding="utf-8"))
-               if args.summary else latest_run_summary())
-    alerts = load_alerts(Path(args.alerts), limit=0)
+    con = console_db.connect() if args.from_db else None
+    if con is not None:
+        summary = console_db.load_run(con, args.run)
+        alerts = console_db.load_alerts(con, summary)
+        log.info("Engine run %s on snapshot %s (from PostgreSQL).", summary["engine_run_id"], summary["snapshot_id"])
+    else:
+        summary = (json.loads(Path(args.summary).read_text(encoding="utf-8"))
+                   if args.summary else latest_run_summary())
+        alerts = load_alerts(Path(args.alerts), limit=0)
     alerts_all_count = len(alerts)
+    alerts_full = alerts  # the dashboard counts every encounter, not only those drawn
     if args.limit and len(alerts) > args.limit:
         log.info("Keeping the closest %d of %d encounters (--limit 0 for all).",
                  args.limit, alerts_all_count)
@@ -365,7 +400,14 @@ def main(argv: list[str] | None = None) -> int:
         max_age = (summary or {}).get("max_epoch_age_days", config.MAX_EPOCH_AGE_DAYS)
 
     required = set(alerts["norad_1"].astype(int)) | set(alerts["norad_2"].astype(int))
-    objects = load_population(start, max_age, args.include_deep_space, required)
+    owner_code: dict[int, str | None] = {}
+    if con is not None:
+        # the snapshot this run screened, with each object's element set at that time
+        records = console_db.load_population(con, summary, required)
+        owner_code = {r["NORAD_CAT_ID"]: r["COUNTRY_CODE"] for r in records}
+        objects = parse_records(records, leo_only=False, max_epoch_age_days=0, exclude_deep_space=False)
+    else:
+        objects = load_population(start, max_age, args.include_deep_space, required)
     if not objects:
         raise SystemExit(
             "No objects survived the epoch-age gate for this window. "
@@ -380,13 +422,30 @@ def main(argv: list[str] | None = None) -> int:
                     int((~usable).sum()))
         alerts = alerts[usable].reset_index(drop=True)
 
+    owner, owners = None, None
+    if con is not None:
+        owner, owners = console_db.owners_payload(con, [owner_code.get(o.norad_id) for o in objects])
+    snapshot = (summary or {}).get("snapshot_id") or start.strftime("%Y%m%d")
+    dash = {
+        "shells": console_db.shells(alerts_full, [(o.perigee_altitude_km + o.apogee_altitude_km) / 2 for o in objects], hours),
+        "forecast": console_db.forecast(snapshot),
+        "boids": console_db.boids(snapshot),
+        "validation": console_db.validation(con, summary["engine_run_id"]) if con is not None else None,
+        "pc": console_db.pc_summary(con, summary["engine_run_id"]) if con is not None else None,
+        "owners": owners,
+    }
+    borders = VENDOR_DIR / "countries-110m.json"
     data = {
         "meta": run_meta(summary, start, hours, len(objects), alerts_all_count, len(alerts)),
-        "objects": objects_payload(objects),
+        "objects": objects_payload(objects, owner),
         "alerts": alerts_payload(alerts, start),
         "check": reference_positions(objects, start),
         "land": decode_land(VENDOR_DIR / "land-110m.json"),
+        "borders": console_db.decode_borders(borders) if borders.exists() else [],
+        "dash": console_db.safe_json(dash),
     }
+    if con is not None:
+        con.close()
 
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -180,3 +180,98 @@ LEFT JOIN conjunction_alert a ON a.engine_run_id = g.engine_run_id
       AND a.tca_utc >= g.h0 AND a.tca_utc < g.h1 + INTERVAL '1 minute'
 WHERE g.hour_of_run < 6
 GROUP BY 1, 2 ORDER BY 1, 2;
+
+-- name: V14 Pc estimates per run: every alert has a pc row at the default sigma (1 km), pc and pc_max in [0,1], pc <= pc_max
+-- pc_estimate is created and filled by python pipeline/pg/pc.py (04_pc.sql): a run loaded after the last pc.py run FAILs here.
+WITH al AS (SELECT engine_run_id, count(*) AS alerts FROM conjunction_alert GROUP BY 1),
+pc AS (
+    SELECT engine_run_id,
+           count(*) FILTER (WHERE sigma_km = 1) AS pc_rows_sigma_1,
+           count(*) AS pc_rows_all_sigmas, count(DISTINCT sigma_km) AS sigmas,
+           -- NaN sorts above every number in PostgreSQL, so it lands here too
+           count(*) FILTER (WHERE NOT (pc BETWEEN 0 AND 1 AND pc_max BETWEEN 0 AND 1)) AS out_of_range,
+           -- pc_max is a numerical maximum: allow a relative tolerance
+           count(*) FILTER (WHERE pc > pc_max * (1 + 1e-9)) AS pc_above_pc_max
+    FROM pc_estimate GROUP BY 1)
+SELECT r.engine_run_id, coalesce(al.alerts, 0) AS alerts, coalesce(pc.pc_rows_sigma_1, 0) AS pc_rows_sigma_1,
+       coalesce(pc.pc_rows_all_sigmas, 0) AS pc_rows_all_sigmas, coalesce(pc.sigmas, 0) AS sigmas,
+       coalesce(pc.out_of_range, 0) AS out_of_range, coalesce(pc.pc_above_pc_max, 0) AS pc_above_pc_max,
+       CASE WHEN coalesce(pc.pc_rows_sigma_1, 0) = coalesce(al.alerts, 0)
+             AND coalesce(pc.out_of_range, 0) = 0 AND coalesce(pc.pc_above_pc_max, 0) = 0
+            THEN 'PASS' ELSE 'FAIL' END AS status
+FROM engine_run r LEFT JOIN al USING (engine_run_id) LEFT JOIN pc USING (engine_run_id)
+ORDER BY 1;
+
+-- name: Q6 Pc vs public CDMs per matched encounter: our Pc (assumed sigma, our miss distance) next to the official PC
+-- Scope and matching as V12. ratio_sigma_1 = our pc at sigma 1 km / CDM max PC; pc_by_sigma_km lists every sigma computed.
+WITH scope AS (
+    SELECT r.engine_run_id, c.norad_1, c.norad_2, c.tca_utc, c.min_rng_m, c.max_pc
+    FROM engine_run r
+    JOIN v_cdm_encounter c ON c.snapshot_id = r.snapshot_id
+    WHERE c.tca_utc BETWEEN r.window_start_utc AND r.window_start_utc + r.window_hours * INTERVAL '1 hour'
+      AND c.min_rng_m <= r.threshold_km * 1000
+      AND EXISTS (SELECT 1 FROM v_screenable_object v WHERE v.engine_run_id = r.engine_run_id AND v.norad_cat_id = c.norad_1)
+      AND EXISTS (SELECT 1 FROM v_screenable_object v WHERE v.engine_run_id = r.engine_run_id AND v.norad_cat_id = c.norad_2)),
+m AS (
+    SELECT s.*, a.miss_distance_km
+    FROM scope s
+    JOIN conjunction_alert a ON a.engine_run_id = s.engine_run_id AND a.norad_1 = s.norad_1 AND a.norad_2 = s.norad_2
+                            AND abs(EXTRACT(EPOCH FROM (a.tca_utc - s.tca_utc))) <= 1800)
+SELECT m.engine_run_id, m.norad_1, m.norad_2, m.tca_utc AS cdm_tca_utc, m.min_rng_m AS cdm_min_rng_m,
+       round((m.miss_distance_km * 1000)::numeric, 1) AS our_miss_m, d.hbr_m, m.max_pc AS cdm_max_pc,
+       trim(to_char(d.pc, '9.99EEEE')) AS pc_sigma_1, trim(to_char(d.pc / nullif(m.max_pc, 0), '9.99EEEE')) AS ratio_sigma_1,
+       trim(to_char(d.pc_max, '9.99EEEE')) AS pc_max,
+       (SELECT string_agg(e.sigma_km || ': ' || trim(to_char(e.pc, '9.99EEEE')), ', ' ORDER BY e.sigma_km)
+        FROM pc_estimate e
+        WHERE e.engine_run_id = m.engine_run_id AND e.norad_1 = m.norad_1 AND e.norad_2 = m.norad_2) AS pc_by_sigma_km
+FROM m
+LEFT JOIN pc_estimate d ON d.engine_run_id = m.engine_run_id AND d.norad_1 = m.norad_1 AND d.norad_2 = m.norad_2
+                       AND d.sigma_km = 1
+ORDER BY m.engine_run_id, m.max_pc DESC NULLS LAST;
+
+-- name: Q7 Pc vs public CDMs per assumed sigma: ratio ours/CDM, Spearman rank correlation, RMS log10 error (best_fit = lowest RMS)
+-- Over the Q6 encounters with CDM PC > 0. cdm_pc_above_our_pc_max: CDM PCs that no isotropic sigma reaches with our miss and HBR.
+WITH scope AS (
+    SELECT r.engine_run_id, c.norad_1, c.norad_2, c.tca_utc, c.max_pc
+    FROM engine_run r
+    JOIN v_cdm_encounter c ON c.snapshot_id = r.snapshot_id
+    WHERE c.tca_utc BETWEEN r.window_start_utc AND r.window_start_utc + r.window_hours * INTERVAL '1 hour'
+      AND c.min_rng_m <= r.threshold_km * 1000
+      AND EXISTS (SELECT 1 FROM v_screenable_object v WHERE v.engine_run_id = r.engine_run_id AND v.norad_cat_id = c.norad_1)
+      AND EXISTS (SELECT 1 FROM v_screenable_object v WHERE v.engine_run_id = r.engine_run_id AND v.norad_cat_id = c.norad_2)),
+m AS (
+    SELECT s.*
+    FROM scope s
+    JOIN conjunction_alert a ON a.engine_run_id = s.engine_run_id AND a.norad_1 = s.norad_1 AND a.norad_2 = s.norad_2
+                            AND abs(EXTRACT(EPOCH FROM (a.tca_utc - s.tca_utc))) <= 1800),
+p AS (
+    SELECT m.engine_run_id, m.max_pc AS cdm_pc, e.sigma_km, e.pc, e.pc_max
+    FROM m JOIN pc_estimate e ON e.engine_run_id = m.engine_run_id AND e.norad_1 = m.norad_1 AND e.norad_2 = m.norad_2
+    WHERE m.max_pc > 0 AND e.pc > 0),
+r AS (                        -- average ranks, so ties count as in Spearman's definition
+    SELECT p.*,
+           (rank() OVER (PARTITION BY engine_run_id, sigma_km ORDER BY pc)
+             + (count(*) OVER (PARTITION BY engine_run_id, sigma_km, pc) - 1) / 2.0)::float8 AS rank_ours,
+           (rank() OVER (PARTITION BY engine_run_id, sigma_km ORDER BY cdm_pc)
+             + (count(*) OVER (PARTITION BY engine_run_id, sigma_km, cdm_pc) - 1) / 2.0)::float8 AS rank_cdm
+    FROM p),
+s AS (                        -- log() of a double precision is base 10 in PostgreSQL
+    SELECT engine_run_id, sigma_km, count(*) AS compared,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY pc / cdm_pc) AS ratio_median,
+           min(pc / cdm_pc) AS ratio_min, max(pc / cdm_pc) AS ratio_max,
+           corr(rank_ours, rank_cdm) AS spearman_rho,
+           avg(log(pc / cdm_pc)) AS mean_log10_ratio,
+           sqrt(avg(power(log(pc / cdm_pc), 2))) AS rms_log10_error,
+           count(*) FILTER (WHERE cdm_pc > pc_max) AS cdm_pc_above_our_pc_max
+    FROM r GROUP BY 1, 2)
+SELECT s.engine_run_id,
+       (SELECT count(*) FROM m WHERE m.engine_run_id = s.engine_run_id) AS matched_encounters,
+       (SELECT count(*) FROM m WHERE m.engine_run_id = s.engine_run_id AND m.max_pc > 0) AS cdm_pc_positive,
+       s.sigma_km, s.compared,
+       trim(to_char(s.ratio_median, '9.99EEEE')) AS ratio_median, trim(to_char(s.ratio_min, '9.99EEEE')) AS ratio_min,
+       trim(to_char(s.ratio_max, '9.99EEEE')) AS ratio_max, round(s.spearman_rho::numeric, 3) AS spearman_rho,
+       round(s.mean_log10_ratio::numeric, 2) AS mean_log10_ratio, round(s.rms_log10_error::numeric, 2) AS rms_log10_error,
+       s.cdm_pc_above_our_pc_max,
+       CASE WHEN s.rms_log10_error = min(s.rms_log10_error) OVER (PARTITION BY s.engine_run_id)
+            THEN 'best fit' ELSE '' END AS best_fit
+FROM s ORDER BY s.engine_run_id, s.sigma_km;

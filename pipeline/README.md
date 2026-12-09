@@ -58,6 +58,7 @@ in one PostgreSQL database. Connection settings come from the `PG*` lines in `.e
 ```
 pip install -r pipeline/pg/requirements.txt
 python pipeline/pg/load.py --landing pipeline/data/raw     # creates the database if needed, loads every file
+python pipeline/pg/pc.py                                   # collision probability for every run's alerts
 python pipeline/pg/validate.py                             # exit code 1 if a check fails
 ```
 
@@ -65,6 +66,51 @@ The loader reads file names from the landing zone: `gp_catalog_YYYYMMDD.json`,
 `boxscore_YYYYMMDD.csv`, `cdm_public_YYYYMMDDTHHMMSSZ.json`,
 `engine_run_<RUN>.json` (the run summary from `logs/`) or `engine_run_<RUN>.log`,
 and `conjunction_alerts_<RUN>.csv`. Each file loads once (SHA256), in one transaction.
+
+**Collision probability.** `pc.py` fills `pc_estimate` (schema in `04_pc.sql`)
+with a 2D Pc for every alert. Public element sets carry no covariance, so the
+position error is assumed: σ = 1 km per object for every alert, plus 0.2, 0.5
+and 2 km for alerts under 1 km and for alerts that match a public CDM. The
+hard-body radius comes from each object's radar cross-section class. `pc_max`
+is the highest Pc any isotropic σ could give. Check V14 fails for a run that
+`pc.py` has not scored yet. Queries Q6 and Q7 compare the result with the
+public CDMs. For the 9 December run, no σ reproduces the CDM values: 20 of
+the 23 matched CDM PCs are above our `pc_max`, and the rankings do not agree.
+The method, assumptions and references are in the docstring of `pc.py`.
+
+### Raw store (MongoDB)
+
+`pipeline/mongo/load_raw.py` keeps every landed file as it arrived, in a
+MongoDB database (MongoDB Atlas free tier is enough: about 125 MB for the two
+snapshots). Each GP record is stored once per `GP_ID` with the snapshots that
+contained it; a record whose content changed between files goes to
+`gp_conflict` instead of overwriting. Settings come from `MONGODB_URI` and
+`MONGODB_DB` in `.env`.
+
+```
+pip install -r pipeline/mongo/requirements.txt
+python pipeline/mongo/load_raw.py --landing pipeline/data/raw --dry-run   # counts only, no connection
+python pipeline/mongo/load_raw.py --landing pipeline/data/raw
+python pipeline/mongo/load_raw.py --verify     # per-snapshot counts against PostgreSQL
+```
+
+### Daily job
+
+`pipeline/daily.py` chains the whole pipeline: download, engine run, landing,
+PostgreSQL load, Pc, MongoDB, validation and the console rebuild. It stops at
+the first step that fails and logs to `logs/daily_<stamp>.log`.
+
+```
+python pipeline/daily.py --dry-run           # print the steps
+python pipeline/daily.py --from-landing      # no download or engine run: load and check what is landed
+python pipeline/daily.py                     # one full run (downloads from Space-Track)
+python pipeline/daily.py --print-schedule    # show the scheduler entry, register nothing
+python pipeline/daily.py --install-schedule  # Windows Task Scheduler; prints a cron line elsewhere
+```
+
+The schedule runs at 18:30 UTC, after Space-Track's daily boxscore update at
+17:00 UTC, and respects its limits (GP at most once an hour). Nothing is
+scheduled until you run `--install-schedule`.
 
 The SQLite version needs only the Python standard library.
 

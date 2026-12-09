@@ -250,8 +250,9 @@ exact-SGP4 closest-approach search. The tests in `web/avoidance.test.js`
 compare the integrator with the Clohessy-Wiltshire solution and the
 closest-approach search with brute force. *Limits:* single impulsive burns
 only. The post-burn track is not re-screened against the rest of the catalog,
-and there is no covariance or probability of collision, since public element
-sets carry none.
+and the planner works on miss distance, not probability of collision. The
+page labels it illustrative. The separate Pc estimate (`pipeline/README.md`) has to assume a
+position error, since public element sets carry no covariance.
 
 ```bash
 python console.py --open                        # latest run, closest 25,000 encounters
@@ -261,6 +262,42 @@ python console.py --limit 0 --output docs/console.html
 `--limit` caps the encounters embedded in the page (closest first). The page
 also embeds every screened object's element set, about 7 MB for a full LEO
 catalog.
+
+**Building from the database.** `--from-db` builds the page from PostgreSQL
+(see `pipeline/README.md`) instead of the local CSV. It pins the page to one
+engine run and to the catalog snapshot that run screened, so a page never
+mixes a run with a newer catalog:
+
+```bash
+python console.py --from-db --open                          # latest run in the database
+python console.py --from-db --run 20261209T170441Z --output console.html
+```
+
+A database build adds:
+
+- **Dashboard** (button or `D`, code in `web/dashboard.js`): the 2028 LEO
+  population forecast with its linear and exponential trends, close
+  approaches per day today and in December 2028, encounters and objects per
+  25 km altitude shell, the collision-probability summary, the avoidance-layer
+  results and every check in `pipeline/pg/03_validation.sql` with its status.
+- **Pc per encounter** in the encounter panel (from `pipeline/pg/pc.py`).
+- **Colour by owner**: the three largest owners and "Other", in colours that
+  stay distinct under the common colour-vision deficiencies.
+
+Every build also draws country borders, a 15° graticule with the equator and
+prime meridian highlighted, and the rotation axis with N and S labels.
+
+**Camera culling.** The worker runs SGP4 only for objects the camera can see.
+The sky is cut into 288 tiles (15° in right ascension and declination, in the
+inertial frame); each update the page sends the tiles in view, widened by how
+far an object moves before the next update. The worker places an object
+without propagating it by rotating its last SGP4 position in its orbit plane
+at the mean motion, and fully re-propagates every object at least every 30
+simulated minutes. Eccentric orbits (e > 0.05) are always propagated. The
+header shows how many objects were propagated; "Show sky tiles" draws the
+tiles in view. With the whole Earth in view most tiles are visible, so the
+saving comes when zoomed in (about 9,000 of 28,800 objects around one
+encounter).
 
 ### `results.html` &mdash; the evidence report
 

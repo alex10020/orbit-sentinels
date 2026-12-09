@@ -47,7 +47,11 @@
   const evB = AL.n2.map((n) => byNorad.get(n));
   const severity = (miss) => (miss < 1 ? 0 : miss < 2.5 ? 1 : 2);
   const evSev = AL.miss.map(severity);
-  const maxMiss = Math.max(META.threshold_km || 5, ...AL.miss.slice(0, 1).concat([0]), AL.miss.length ? Math.max(...AL.miss) : 0);
+  // reduce, not Math.max(...arr): spreading 100k+ alerts overflows the call stack
+  const maxMiss = Math.max(META.threshold_km || 5, AL.miss.reduce((m, v) => (v > m ? v : m), 0));
+  // Owner colouring: three largest owners plus Other (only for pages built --from-db)
+  const OWNERS = D.dash && D.dash.owners && OBJ.owner ? D.dash.owners : null;
+  const OWNER_COLORS = ["#338ced", "#e76624", "#00a888", "#7d8aa0"];
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -69,6 +73,7 @@
     if (s < 7200) return `${sign}${(s / 60).toFixed(1)} min`;
     return `${sign}${(s / 3600).toFixed(1)} h`;
   };
+  const fmtPc = (v) => (v == null ? "—" : v < 1e-12 ? "< 1e-12" : v.toExponential(1));
   const fmtKm = (km) => (km < 1 ? `${(km * 1000).toFixed(0)} m` : km < 100 ? `${km.toFixed(2)} km` : `${km.toFixed(0)} km`);
 
   // ------------------------------------------------------------------ //
@@ -146,10 +151,11 @@
     g.fillRect(0, 0, W, H);
     const X = (lon) => ((lon + 180) / 360) * W;
     const Y = (lat) => ((90 - lat) / 180) * H;
-    g.strokeStyle = "rgba(110,170,230,0.10)";
-    g.lineWidth = 2;
-    for (let lon = -180; lon <= 180; lon += 30) { g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), H); g.stroke(); }
-    for (let lat = -60; lat <= 60; lat += 30) { g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(W, Y(lat)); g.stroke(); }
+    // 15° graticule
+    g.strokeStyle = "rgba(110,170,230,0.09)";
+    g.lineWidth = 1.5;
+    for (let lon = -180; lon <= 180; lon += 15) { g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), H); g.stroke(); }
+    for (let lat = -75; lat <= 75; lat += 15) { g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(W, Y(lat)); g.stroke(); }
     g.beginPath();
     for (const ring of D.land) {
       ring.forEach(([lon, lat], k) => (k ? g.lineTo(X(lon), Y(lat)) : g.moveTo(X(lon), Y(lat))));
@@ -157,9 +163,33 @@
     }
     g.fillStyle = "#1c3450";
     g.fill("evenodd");
+    // country borders (world-atlas arcs); break a line where it crosses the antimeridian
+    if (D.borders && D.borders.length) {
+      g.beginPath();
+      for (const line of D.borders) {
+        line.forEach(([lon, lat], k) => {
+          if (k && Math.abs(lon - line[k - 1][0]) < 180) g.lineTo(X(lon), Y(lat));
+          else g.moveTo(X(lon), Y(lat));
+        });
+      }
+      g.strokeStyle = "rgba(140,200,255,0.30)";
+      g.lineWidth = 1.4;
+      g.stroke();
+    }
+    g.beginPath();
+    for (const ring of D.land) {
+      ring.forEach(([lon, lat], k) => (k ? g.lineTo(X(lon), Y(lat)) : g.moveTo(X(lon), Y(lat))));
+      g.closePath();
+    }
     g.strokeStyle = "rgba(140,200,255,0.55)";
     g.lineWidth = 2.2;
     g.stroke();
+    // equator and prime meridian on top, so the orientation reads at a glance
+    g.strokeStyle = "rgba(255,216,77,0.45)";
+    g.lineWidth = 2.5;
+    g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(W, Y(0)); g.stroke();
+    g.strokeStyle = "rgba(255,216,77,0.30)";
+    g.beginPath(); g.moveTo(X(0), 0); g.lineTo(X(0), H); g.stroke();
     const tex = new THREE.CanvasTexture(c);
     tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return tex;
@@ -213,6 +243,16 @@
   );
   eci.add(atmo);
 
+  // Rotation axis through the poles (ECI z), labelled N and S on screen.
+  const POLE_LEN = RE * 1.32;
+  {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0, -POLE_LEN, 0, 0, POLE_LEN]), 3));
+    const axis = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xdbe6f5, transparent: true, opacity: 0.35 }));
+    axis.frustumCulled = false;
+    eci.add(axis);
+  }
+
   // ------------------------------------------------------------------ //
   // Catalog points (GPU extrapolated)
   // ------------------------------------------------------------------ //
@@ -221,11 +261,13 @@
   const velAttr = new THREE.BufferAttribute(new Float32Array(N * 3), 3);
   const aliveAttr = new THREE.BufferAttribute(new Float32Array(N), 1);
   const kindAttr = new THREE.BufferAttribute(Float32Array.from(OBJ.type), 1);
+  const ownerAttr = new THREE.BufferAttribute(Float32Array.from(OWNERS ? OBJ.owner : new Array(N).fill(0)), 1);
   [posAttr, velAttr, aliveAttr].forEach((a) => a.setUsage(THREE.DynamicDrawUsage));
   objGeo.setAttribute("position", posAttr);
   objGeo.setAttribute("vel", velAttr);
   objGeo.setAttribute("alive", aliveAttr);
   objGeo.setAttribute("kind", kindAttr);
+  objGeo.setAttribute("owner", ownerAttr);
 
   const motionGLSL = `
     vec3 extrapolate(vec3 p, vec3 v, float dt) {
@@ -240,15 +282,20 @@
       size: { value: 2.2 * renderer.getPixelRatio() },
       c0: { value: new THREE.Color(TYPE_COLORS[0]) }, c1: { value: new THREE.Color(TYPE_COLORS[1]) },
       c2: { value: new THREE.Color(TYPE_COLORS[2]) }, c3: { value: new THREE.Color(TYPE_COLORS[3]) },
+      byOwner: { value: 0 },
+      o0: { value: new THREE.Color(OWNER_COLORS[0]) }, o1: { value: new THREE.Color(OWNER_COLORS[1]) },
+      o2: { value: new THREE.Color(OWNER_COLORS[2]) }, o3: { value: new THREE.Color(OWNER_COLORS[3]) },
     },
     vertexShader: `
-      attribute vec3 vel; attribute float alive; attribute float kind;
-      uniform float dt, fade, dim, size; uniform vec4 show; uniform vec3 c0, c1, c2, c3;
+      attribute vec3 vel; attribute float alive; attribute float kind; attribute float owner;
+      uniform float dt, fade, dim, size, byOwner; uniform vec4 show; uniform vec3 c0, c1, c2, c3, o0, o1, o2, o3;
       varying vec3 vColor; varying float vAlpha;
       ${motionGLSL}
       void main() {
         float on = kind < 0.5 ? show.x : kind < 1.5 ? show.y : kind < 2.5 ? show.z : show.w;
-        vColor = kind < 0.5 ? c0 : kind < 1.5 ? c1 : kind < 2.5 ? c2 : c3;
+        vColor = byOwner > 0.5
+          ? (owner < 0.5 ? o0 : owner < 1.5 ? o1 : owner < 2.5 ? o2 : o3)
+          : (kind < 0.5 ? c0 : kind < 1.5 ? c1 : kind < 2.5 ? c2 : c3);
         vec4 mv = modelViewMatrix * vec4(extrapolate(position, vel, dt), 1.0);
         gl_Position = projectionMatrix * mv;
         float zoom = clamp(4.0 / -mv.z, 1.0, 2.6);
@@ -403,6 +450,15 @@
   burnLink.visible = false;
   eci.add(burnLink);
 
+  // Sky tiles the worker propagates (camera culling), drawn as outlines 800 km up.
+  const TILE_R = RE + 800, TILE_SUB = 4;
+  const tileLines = new THREE.LineSegments(new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0x5cc8ff, transparent: true, opacity: 0.28, depthWrite: false }));
+  tileLines.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(24 * 12 * 4 * TILE_SUB * 6), 3));
+  tileLines.frustumCulled = false;
+  tileLines.visible = false;
+  eci.add(tileLines);
+
   // ------------------------------------------------------------------ //
   // Camera control (orbit around a target, fly-to, follow)
   // ------------------------------------------------------------------ //
@@ -502,21 +558,47 @@
   // ------------------------------------------------------------------ //
   // Propagation worker
   // ------------------------------------------------------------------ //
+  // Camera culling. The sky around the Earth is cut into 24 x 12 tiles of 15° in right
+  // ascension and declination (inertial frame). The main thread sends the tiles the camera
+  // can see; the worker runs SGP4 only for objects in those tiles. To place an object without
+  // propagating it, the worker rotates its last SGP4 position within the orbit plane by the
+  // mean motion (good to a fraction of a tile for near-circular orbits over 30 minutes).
+  const TILE_RA = 24, TILE_DEC = 12;
   function workerMain() {
     const sat = self.satellite;
-    let recs = [];
+    const TILE_RA = 24, TILE_DEC = 12, REFRESH_MS = 1800e3;
+    let recs = [], ref = null, refT = null, always = null;
+    const tileOf = (x, y, z) => {
+      let ra = Math.atan2(y, x); if (ra < 0) ra += 2 * Math.PI;
+      const dec = Math.asin(Math.max(-1, Math.min(1, z / Math.hypot(x, y, z))));
+      const i = Math.min(TILE_RA - 1, Math.floor(ra / (2 * Math.PI / TILE_RA)));
+      const j = Math.min(TILE_DEC - 1, Math.floor((dec + Math.PI / 2) / (Math.PI / TILE_DEC)));
+      return j * TILE_RA + i;
+    };
     self.onmessage = (e) => {
       const m = e.data;
       if (m.type === "init") {
         recs = m.l1.map((a, i) => { try { return sat.twoline2satrec(a, m.l2[i]); } catch (_) { return null; } });
+        ref = new Float64Array(recs.length * 6);            // last SGP4 position + unit orbit normal
+        refT = new Float64Array(recs.length).fill(NaN);
+        always = Uint8Array.from(recs, (s) => (s && s.ecco > 0.05 ? 1 : 0)); // eccentric: rotation estimate too rough
         self.postMessage({ type: "ready" });
         return;
       }
-      const n = recs.length;
+      const n = recs.length, mask = m.mask;
       const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3), alive = new Float32Array(n);
+      let culled = 0;
       for (let i = 0; i < n; i++) {
         const s = recs[i];
         if (!s) continue;
+        const age = m.ms - refT[i];
+        if (mask && !always[i] && Math.abs(age) < REFRESH_MS) {
+          // Rodrigues rotation of the last position about the orbit normal (the position is in-plane)
+          const a = s.no * age / 60000, c = Math.cos(a), sn = Math.sin(a), o = i * 6;
+          const px = ref[o], py = ref[o + 1], pz = ref[o + 2], hx = ref[o + 3], hy = ref[o + 4], hz = ref[o + 5];
+          const x = px * c + (hy * pz - hz * py) * sn, y = py * c + (hz * px - hx * pz) * sn, z = pz * c + (hx * py - hy * px) * sn;
+          if (!mask[tileOf(x, y, z)]) { culled++; continue; }
+        }
         const r = sat.sgp4(s, (m.jd - s.jdsatepoch) * 1440);
         const p = r && r.position, v = r && r.velocity;
         const r2 = p ? p.x * p.x + p.y * p.y + p.z * p.z : NaN;
@@ -524,13 +606,78 @@
         pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
         vel[i * 3] = v.x; vel[i * 3 + 1] = v.y; vel[i * 3 + 2] = v.z;
         alive[i] = 1;
+        const hx = p.y * v.z - p.z * v.y, hy = p.z * v.x - p.x * v.z, hz = p.x * v.y - p.y * v.x, hn = Math.hypot(hx, hy, hz);
+        const o = i * 6;
+        ref[o] = p.x; ref[o + 1] = p.y; ref[o + 2] = p.z;
+        ref[o + 3] = hx / hn; ref[o + 4] = hy / hn; ref[o + 5] = hz / hn;
+        refT[i] = m.ms;
       }
-      self.postMessage({ type: "state", ms: m.ms, seq: m.seq, pos, vel, alive }, [pos.buffer, vel.buffer, alive.buffer]);
+      self.postMessage({ type: "state", ms: m.ms, seq: m.seq, pos, vel, alive, culled }, [pos.buffer, vel.buffer, alive.buffer]);
     };
   }
   const workerSrc = $("satellite-src").textContent + "\n;(" + workerMain.toString() + ")();";
   const worker = new Worker(URL.createObjectURL(new Blob([workerSrc], { type: "text/javascript" })));
-  const prop = { ready: false, busy: false, seq: 0, stateMs: NaN, have: false, latency: 120, sentAt: 0, dirty: false };
+  const prop = { ready: false, busy: false, seq: 0, stateMs: NaN, have: false, latency: 120, sentAt: 0, dirty: false,
+    culled: 0, mask: null };
+
+  // Which sky tiles the camera sees: sample each tile at two shell radii, keep the samples
+  // inside the view (with a margin) and not behind the Earth, then widen by the distance an
+  // object travels before the next update so nothing pops in at the edges.
+  const cull = { on: true, tiles: false };
+  const tileMask = new Uint8Array(TILE_RA * TILE_DEC);
+  const tileSeen = new Uint8Array(TILE_RA * TILE_DEC);
+  const projC = new THREE.Matrix4();
+  function visibleTiles() {
+    projC.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(eci.matrixWorld);
+    const e = projC.elements, cam = camera.position, R2 = (RE * KM) ** 2;
+    const dRA = (2 * Math.PI) / TILE_RA, dDec = Math.PI / TILE_DEC;
+    tileSeen.fill(0);
+    for (let j = 0; j < TILE_DEC; j++) {
+      for (let i = 0; i < TILE_RA; i++) {
+        let seen = false;
+        for (const rad of [RE + 450, RE + 1600]) {
+          for (let a = 0; a <= 2 && !seen; a++) {
+            for (let b = 0; b <= 2 && !seen; b++) {
+              const ra = (i + a / 2) * dRA, dec = -Math.PI / 2 + (j + b / 2) * dDec;
+              const x = rad * Math.cos(dec) * Math.cos(ra), y = rad * Math.cos(dec) * Math.sin(ra), z = rad * Math.sin(dec);
+              const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+              if (cw <= 0) continue;
+              const nx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / cw, ny = (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw;
+              if (Math.abs(nx) > 1.15 || Math.abs(ny) > 1.15) continue;
+              // behind the Earth? (the segment camera -> point passes through the sphere)
+              const wx = x * KM - cam.x, wy = z * KM - cam.y, wz = -y * KM - cam.z;
+              const dd = wx * wx + wy * wy + wz * wz, tc = -(cam.x * wx + cam.y * wy + cam.z * wz) / dd;
+              if (tc > 0 && tc < 1) {
+                const cx = cam.x + tc * wx, cy = cam.y + tc * wy, cz = cam.z + tc * wz;
+                if (cx * cx + cy * cy + cz * cz < R2) continue;
+              }
+              seen = true;
+            }
+          }
+        }
+        tileSeen[j * TILE_RA + i] = seen ? 1 : 0;
+      }
+    }
+    // widen: one tile always, more at high time warp (a LEO object moves about 4° per minute)
+    const lead = clock.playing ? (clock.speed * prop.latency) / 1000 : 0;
+    const w = 1 + Math.ceil((lead * 360) / 5400 / 15);
+    tileMask.fill(0);
+    for (let j = 0; j < TILE_DEC; j++) {
+      for (let i = 0; i < TILE_RA; i++) {
+        if (!tileSeen[j * TILE_RA + i]) continue;
+        for (let dj = -w; dj <= w; dj++) {
+          const jj = j + dj;
+          if (jj < 0 || jj >= TILE_DEC) continue;
+          // the polar caps have narrow RA tiles: open the whole ring
+          const ring = jj === 0 || jj === TILE_DEC - 1;
+          for (let di = ring ? 0 : -w; ring ? di < TILE_RA : di <= w; di++) {
+            tileMask[jj * TILE_RA + ((((i + di) % TILE_RA) + TILE_RA) % TILE_RA)] = 1;
+          }
+        }
+      }
+    }
+    return tileMask;
+  }
 
   function requestState(force) {
     if (!prop.ready) return;
@@ -539,7 +686,9 @@
     const ms = clock.ms + ahead;
     prop.busy = true;
     prop.sentAt = performance.now();
-    worker.postMessage({ type: "step", ms, jd: jdOf(ms), seq: ++prop.seq });
+    // the first state covers everything, so every object gets a reference position
+    prop.mask = cull.on && prop.have ? visibleTiles().slice() : null;
+    worker.postMessage({ type: "step", ms, jd: jdOf(ms), seq: ++prop.seq, mask: prop.mask });
   }
   worker.onmessage = (e) => {
     const m = e.data;
@@ -554,6 +703,8 @@
     velAttr.array.set(m.vel); velAttr.needsUpdate = true;
     aliveAttr.array.set(m.alive); aliveAttr.needsUpdate = true;
     prop.stateMs = m.ms;
+    prop.culled = m.culled;
+    updateCullHud();
     if (!prop.have) {
       prop.have = true;
       const ld = $("loading");
@@ -565,6 +716,46 @@
     requestState(false);
   };
   worker.postMessage({ type: "init", l1: OBJ.l1, l2: OBJ.l2 });
+
+  function updateCullHud() {
+    const el = $("cull");
+    if (!cull.on) { el.textContent = `Camera culling off: SGP4 for all ${fmtNum(N)} objects`; updateTileLines(); return; }
+    if (!prop.mask) { el.textContent = ""; return; }
+    let tiles = 0;
+    for (const v of prop.mask) tiles += v;
+    el.textContent = `SGP4 for ${fmtNum(N - prop.culled)} of ${fmtNum(N)} objects · ${tiles} of ${TILE_RA * TILE_DEC} sky tiles in view`;
+    el.title = "Camera culling: the worker propagates only objects in sky tiles (15° x 15°) the camera can see, plus a margin for motion before the next update.";
+    updateTileLines();
+  }
+  let tileKey = "";
+  function updateTileLines() {
+    if (!cull.tiles || !cull.on || !prop.mask) { tileLines.visible = false; return; }
+    tileLines.visible = true;
+    const key = prop.mask.join("");
+    if (key === tileKey) return;
+    tileKey = key;
+    const arr = tileLines.geometry.attributes.position.array;
+    const dRA = (2 * Math.PI) / TILE_RA, dDec = Math.PI / TILE_DEC;
+    let o = 0;
+    const put = (ra, dec) => {
+      arr[o++] = TILE_R * Math.cos(dec) * Math.cos(ra); arr[o++] = TILE_R * Math.cos(dec) * Math.sin(ra); arr[o++] = TILE_R * Math.sin(dec);
+    };
+    for (let j = 0; j < TILE_DEC; j++) {
+      for (let i = 0; i < TILE_RA; i++) {
+        if (!prop.mask[j * TILE_RA + i]) continue;
+        const ra0 = i * dRA, dec0 = -Math.PI / 2 + j * dDec;
+        for (let k = 0; k < TILE_SUB; k++) {
+          const t0 = k / TILE_SUB, t1 = (k + 1) / TILE_SUB;
+          put(ra0 + t0 * dRA, dec0); put(ra0 + t1 * dRA, dec0);                         // lower edge
+          put(ra0 + t0 * dRA, dec0 + dDec); put(ra0 + t1 * dRA, dec0 + dDec);           // upper edge
+          put(ra0, dec0 + t0 * dDec); put(ra0, dec0 + t1 * dDec);                       // west edge
+          put(ra0 + dRA, dec0 + t0 * dDec); put(ra0 + dRA, dec0 + t1 * dDec);           // east edge
+        }
+      }
+    }
+    tileLines.geometry.setDrawRange(0, o / 3);
+    tileLines.geometry.attributes.position.needsUpdate = true;
+  }
 
   // ------------------------------------------------------------------ //
   // HUD: stats, verification, layers
@@ -609,18 +800,40 @@
     });
   }
   $("layers").innerHTML =
-    TYPE_NAMES.map((name, k) => `<label><input type="checkbox" data-layer="${k}" checked><i class="sw" style="background:${TYPE_COLORS[k]}"></i>${name}<span class="count" data-k="${k}"></span></label>`).join("") +
+    TYPE_NAMES.map((name, k) => `<label><input type="checkbox" data-layer="${k}" checked><i class="sw t" data-k="${k}" style="background:${TYPE_COLORS[k]}"></i>${name}<span class="count" data-k="${k}"></span></label>`).join("") +
     `<label style="margin-top:4px"><input type="checkbox" data-layer="flashes" checked><i class="sw" style="background:${SEV_COLORS[0]}"></i>Encounter flashes</label>` +
-    `<label><input type="checkbox" data-layer="history"><i class="sw" style="background:${SEV_COLORS[1]};opacity:.5"></i>Encounter trail</label>`;
+    `<label><input type="checkbox" data-layer="history"><i class="sw" style="background:${SEV_COLORS[1]};opacity:.5"></i>Encounter trail</label>` +
+    (OWNERS
+      ? `<div class="sep seg" id="colorBy"><span style="font-size:11px;color:var(--muted);align-self:center;margin-right:4px">Colour by</span>` +
+        `<button class="btn on" data-c="type">Type</button><button class="btn" data-c="owner">Owner</button></div>` +
+        `<div id="ownerLegend" style="display:none">` +
+        OWNERS.names.map((nm, k) => `<label style="cursor:default"><i class="sw" style="background:${OWNER_COLORS[k]}"></i>${esc(nm)}<span class="count">${fmtNum(OWNERS.counts[k])}</span></label>`).join("") +
+        `</div>`
+      : "") +
+    `<div class="sep"></div>` +
+    `<label title="Propagate only objects in sky tiles the camera can see"><input type="checkbox" data-layer="cull" checked>Camera culling</label>` +
+    `<label><input type="checkbox" data-layer="tiles">Show sky tiles</label>`;
   updateLayerCounts();
   $("layers").addEventListener("change", (e) => {
     const l = e.target.dataset.layer;
     if (l === "flashes") layerState.flashes = e.target.checked;
     else if (l === "history") layerState.history = e.target.checked;
+    else if (l === "cull") { cull.on = e.target.checked; updateCullHud(); requestState(true); }
+    else if (l === "tiles") { cull.tiles = e.target.checked; updateTileLines(); }
     else layerState.show[+l] = e.target.checked ? 1 : 0;
     objMat.uniforms.show.value.fromArray(layerState.show);
     evMat.uniforms.flashes.value = layerState.flashes ? 1 : 0;
     evMat.uniforms.history.value = layerState.history ? 1 : 0;
+  });
+  $("layers").addEventListener("click", (e) => {
+    const b = e.target.closest("#colorBy .btn");
+    if (!b) return;
+    const owner = b.dataset.c === "owner";
+    objMat.uniforms.byOwner.value = owner ? 1 : 0;
+    document.querySelectorAll("#colorBy .btn").forEach((x) => x.classList.toggle("on", x === b));
+    $("ownerLegend").style.display = owner ? "block" : "none";
+    // type swatches go neutral while points are coloured by owner, so no colour means two things
+    document.querySelectorAll("#layers i.sw.t").forEach((sw) => (sw.style.background = owner ? "var(--faint)" : TYPE_COLORS[+sw.dataset.k]));
   });
 
   // ------------------------------------------------------------------ //
@@ -822,7 +1035,11 @@
         <div class="kv" style="grid-template-columns:1fr 1fr">
           <div><small>TCA (UTC)</small><b style="font-size:12px">${fmtUTC(START + AL.t[k] * 1000)}</b></div>
           <div><small>Separation now</small><b id="liveRange">—</b></div>
-        </div>`;
+        </div>` + (AL.pc && AL.pc[k] != null ? `
+        <div class="kv" style="grid-template-columns:1fr 1fr">
+          <div title="2D probability of collision, assuming 1 km position error (1σ) per object: public TLEs carry no covariance"><small>Pc (σ = 1 km)</small><b>${fmtPc(AL.pc[k])}</b></div>
+          <div title="The highest Pc over any isotropic position error: the worst case when the covariance is unknown. It is 1 when the miss distance is inside the combined hard-body radius."><small>Max Pc over σ</small><b>${fmtPc(AL.pcmax[k])}</b></div>
+        </div>` : "");
       $("rangeChart").style.display = "block";
       $("avoid").style.display = "block";
       const dm = cv && isFinite(cv.rMin) ? Math.abs(cv.rMin - AL.miss[k]) * 1000 : NaN;
@@ -1354,7 +1571,8 @@
     if (!p) { tooltip.style.display = "none"; canvas.style.cursor = ""; return; }
     const rect = stage.getBoundingClientRect();
     if (p.kind === "object") {
-      tooltip.innerHTML = `<b>${esc(OBJ.name[p.i])}</b><div class="t">#${OBJ.norad[p.i]} · ${TYPE_LABEL[OBJ.type[p.i]]} · ${p.alt.toFixed(0)} km</div>`;
+      const own = OWNERS && OBJ.owner[p.i] < OWNERS.codes.length - 1 ? ` · ${esc(OWNERS.names[OBJ.owner[p.i]])}` : "";
+      tooltip.innerHTML = `<b>${esc(OBJ.name[p.i])}</b><div class="t">#${OBJ.norad[p.i]} · ${TYPE_LABEL[OBJ.type[p.i]]} · ${p.alt.toFixed(0)} km${own}</div>`;
     } else {
       const k = p.k;
       tooltip.innerHTML = `<b style="color:${SEV_COLORS[evSev[k]]}">${fmtKm(AL.miss[k])} encounter</b><div>${esc(OBJ.name[evA[k]])} × ${esc(OBJ.name[evB[k]])}</div><div class="t">${fmtUTC(START + AL.t[k] * 1000)} UTC · ${AL.vrel[k] == null ? "" : AL.vrel[k].toFixed(1) + " km/s"}</div>`;
@@ -1465,10 +1683,25 @@
   tl.addEventListener("pointerleave", () => (tlHover = null));
 
   // ------------------------------------------------------------------ //
+  // Dashboard (web/dashboard.js)
+  // ------------------------------------------------------------------ //
+  const dashEl = $("dash");
+  const dashOpen = () => dashEl.classList.contains("show");
+  function setDash(on) {
+    dashEl.classList.toggle("show", on);
+    $("dashBtn").classList.toggle("on", on);
+    if (on && window.Dashboard) window.Dashboard.render(dashEl, D);
+  }
+  $("dashBtn").addEventListener("click", () => setDash(!dashOpen()));
+  dashEl.addEventListener("click", (e) => { if (e.target.id === "dashClose") setDash(false); });
+
+  // ------------------------------------------------------------------ //
   // Keyboard
   // ------------------------------------------------------------------ //
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.key === "d" || e.key === "D") { setDash(!dashOpen()); return; }
+    if (e.key === "Escape" && dashOpen()) { setDash(false); return; }
     if (e.code === "Space") { e.preventDefault(); setPlaying(!clock.playing); }
     else if (e.key === "Escape") { clearSelection(); flyTo(new THREE.Vector3(), 26); }
     else if (e.key === "f" || e.key === "F") $("follow").click();
@@ -1497,6 +1730,29 @@
     drawTimelineBase();
     drawRangeChart();
     drawPlaneChart();
+    if (dashOpen() && window.Dashboard) window.Dashboard.render(dashEl, D);
+  }
+
+  // N and S labels at the ends of the rotation axis (hidden behind the Earth or off screen)
+  const poleEls = [$("poleN"), $("poleS")], poleV = new THREE.Vector3();
+  function updatePoles() {
+    const w = stage.clientWidth, h = stage.clientHeight, cam = camera.position, R2 = (RE * KM) ** 2;
+    [1, -1].forEach((sgn, k) => {
+      const el = poleEls[k];
+      poleV.set(0, sgn * (POLE_LEN + 350) * KM, 0); // ECI z is world y
+      const dx = poleV.x - cam.x, dy = poleV.y - cam.y, dz = poleV.z - cam.z, dd = dx * dx + dy * dy + dz * dz;
+      const tc = -(cam.x * dx + cam.y * dy + cam.z * dz) / dd;
+      let hidden = false;
+      if (tc > 0 && tc < 1) {
+        const cx = cam.x + tc * dx, cy = cam.y + tc * dy, cz = cam.z + tc * dz;
+        hidden = cx * cx + cy * cy + cz * cz < R2;
+      }
+      poleV.project(camera);
+      if (hidden || poleV.z > 1 || Math.abs(poleV.x) > 1 || Math.abs(poleV.y) > 1) { el.style.display = "none"; return; }
+      el.style.display = "block";
+      el.style.left = ((poleV.x + 1) / 2) * w + "px";
+      el.style.top = ((1 - poleV.y) / 2) * h + "px";
+    });
   }
   new ResizeObserver(resize).observe(stage);
   new ResizeObserver(() => drawTimelineBase()).observe(tl);
@@ -1535,6 +1791,7 @@
       if (x >= 1) view.fly = null;
     }
     applyCamera();
+    updatePoles();
 
     // HUD
     $("clock").textContent = fmtUTC(clock.ms) + " UTC";
@@ -1546,7 +1803,7 @@
     if (state.curve && now - chartTick > 100) { drawRangeChart(); chartTick = now; }
     if (filt.upcoming && clock.playing && now - upcomingTick > 2000) { applyFilters(); upcomingTick = now; }
 
-    renderer.render(scene, camera);
+    if (!dashOpen()) renderer.render(scene, camera); // the dashboard covers the view
     requestAnimationFrame(frame);
   }
 
