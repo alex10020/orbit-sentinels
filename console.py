@@ -442,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         "check": reference_positions(objects, start),
         "land": decode_land(VENDOR_DIR / "land-110m.json"),
         "borders": console_db.decode_borders(borders) if borders.exists() else [],
+        "countries": console_db.country_labels(borders) if borders.exists() else [],
         "dash": console_db.safe_json(dash),
     }
     if con is not None:

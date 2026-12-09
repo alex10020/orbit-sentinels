@@ -612,6 +612,60 @@ def test_console_land_rings_are_closed_lon_lat():
         assert math.dist(ring[0], ring[-1]) < 0.1
 
 
+def test_console_country_labels_sit_on_their_countries():
+    import console
+    import console_db
+
+    labels = console_db.country_labels(console.VENDOR_DIR / "countries-110m.json")
+    by = {name: (lon, lat) for name, lon, lat, _ in labels}
+    assert len(labels) > 150 and labels[0][0] == "Russia"          # largest first: wins label collisions
+    assert -74 < by["Brazil"][0] < -34 and -34 < by["Brazil"][1] < 5
+    assert 4 < by["Norway"][0] < 31 and 57 < by["Norway"][1] < 71   # concave: centroid would miss
+    assert abs(by["Fiji"][0]) > 170                                  # ring across the antimeridian
+
+
+def _forecast_module():
+    """analysis/forecast_2028.py (the analysis folder is not a package)."""
+    import importlib.util
+
+    path = config.BASE_DIR / "analysis" / "forecast_2028.py"
+    spec = importlib.util.spec_from_file_location("forecast_2028", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_forecast_models_start_from_today():
+    F = _forecast_module()
+    x_fit = np.arange(-36, 1) / 12.0                                 # 36 months back to today, in years
+    y = 5000 + 600 * x_fit                                           # a straight line: +600 a year
+    paths, p = F.model_paths(x_fit, y, y[:-1], np.array([0.0, 1.0, 2.0]))
+    for m in F.MODELS:
+        assert math.isclose(paths[m][0], y[-1], rel_tol=1e-9), m
+    assert math.isclose(p["net_per_year"], 600, rel_tol=1e-6)
+    assert math.isclose(paths["linear"][2], y[-1] + 1200, rel_tol=1e-6)
+    assert abs(paths["quadratic"][2] - paths["linear"][2]) < 1       # no curvature in a straight line
+    assert y[-1] < paths["damped"][2] <= paths["linear"][2] + 1      # damped grows, never faster than linear
+
+
+def test_forecast_pair_rates_scale_with_both_groups():
+    import pandas as pd
+
+    F = _forecast_module()
+    today, end = pd.Timestamp("2026-12-09"), pd.Timestamp("2028-12-31")
+    fc = pd.DataFrame([{"date": d, "group": g, **{m: 100.0 * (2 if g == "STARLINK" and d == end else 1)
+                                                  for m in F.MODELS}}
+                       for g in F.GROUPS for d in (today, end)])
+    params = {g: {"today": 100} for g in F.GROUPS}
+    rates = pd.DataFrame([{"ga": "STARLINK", "gb": "STARLINK", "lt5": 10.0, "lt1": 1.0, "pc": 0.01},
+                          {"ga": "DEBRIS", "gb": "STARLINK", "lt5": 4.0, "lt1": 0.5, "pc": 0.002}])
+    s = F.conjunction_series(rates, fc, params, k=2.0)
+    row = s[(s.model == "linear") & (s.k == "2") & (s.date == end)].iloc[0]
+    # Starlink doubles: x4 for Starlink x Starlink, x2 for debris x Starlink
+    assert math.isclose(row.lt5km_per_day, 10 * 4 + 4 * 2)
+    assert math.isclose(row.pc_sum_per_day, 0.01 * 4 + 0.002 * 2)
+
+
 def test_console_page_inlines_everything():
     import console
 
