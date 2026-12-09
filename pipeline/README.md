@@ -49,6 +49,23 @@ bash pipeline/run_all.sh
   and ends with a short validation.
 - **CSV**: `db/export/csv/` has one file per table, for Excel or any other tool.
 
-Only the Python standard library is needed.
+### PostgreSQL version (several snapshots)
+
+`pipeline/pg/` keeps every catalog download as its own snapshot (31 Oct and 9 Dec so far)
+in one PostgreSQL database. Connection settings come from the `PG*` lines in `.env`
+(see `.env.example`).
+
+```
+pip install -r pipeline/pg/requirements.txt
+python pipeline/pg/load.py --landing pipeline/data/raw     # creates the database if needed, loads every file
+python pipeline/pg/validate.py                             # exit code 1 if a check fails
+```
+
+The loader reads file names from the landing zone: `gp_catalog_YYYYMMDD.json`,
+`boxscore_YYYYMMDD.csv`, `cdm_public_YYYYMMDDTHHMMSSZ.json`,
+`engine_run_<RUN>.json` (the run summary from `logs/`) or `engine_run_<RUN>.log`,
+and `conjunction_alerts_<RUN>.csv`. Each file loads once (SHA256), in one transaction.
+
+The SQLite version needs only the Python standard library.
 
 Orbital data: U.S. Space Command, via Space-Track.org.
