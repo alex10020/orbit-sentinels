@@ -275,17 +275,22 @@ python console.py --from-db --run 20261209T170441Z --output console.html
 
 A database build adds:
 
-- **Dashboard** (button or `D`, code in `web/dashboard.js`): the 2028 LEO
-  population forecast with its linear and exponential trends, close
-  approaches per day today and in December 2028, encounters and objects per
-  25 km altitude shell, the collision-probability summary, the avoidance-layer
-  results and every check in `pipeline/pg/03_validation.sql` with its status.
+- **Dashboard** (button or `D`, code in `web/dashboard.js`): a forecast
+  explorer to December 2028 (objects in LEO, close approaches the engine
+  flags, collision risk) under four trend models, for any object group, with
+  each model's backtest error; objects per group in December 2028;
+  encounters and objects per 25 km altitude shell; the collision-probability
+  summary; the avoidance-layer results; and every check in
+  `pipeline/pg/03_validation.sql` with its status.
 - **Pc per encounter** in the encounter panel (from `pipeline/pg/pc.py`).
 - **Colour by owner**: the three largest owners and "Other", in colours that
   stay distinct under the common colour-vision deficiencies.
 
-Every build also draws country borders, a 15° graticule with the equator and
-prime meridian highlighted, and the rotation axis with N and S labels.
+Every build also draws country borders and names, a 15° graticule with the
+equator and prime meridian highlighted, and the rotation axis with N and S
+labels. A country's name shows when the country is big enough on screen for
+it and no larger neighbour's name is in the way, so more names appear as you
+zoom in (Layers → Country names).
 
 **Avoidance layer (boids).** The "Avoidance layer" toggle runs the boids model
 of `analysis/boids` live, in its own worker (`web/boids.js`, the same rules as
@@ -365,9 +370,33 @@ under ISC) in `web/vendor/`.
 ### 2028 forecast and the avoidance layer
 
 `analysis/forecast_2028.py` rebuilds the LEO population month by month from one
-catalog snapshot and extends it to December 2028 with linear and exponential
-trends; close approaches scale with density squared, calibrated on that
-snapshot's engine run (usage in its docstring).
+catalog snapshot and extends it to December 2028 with four trend models, each
+fitted per object group on the last 36 months and started from today's count:
+linear (net additions continue), exponential (the growth rate continues),
+quadratic (additions keep accelerating) and damped (Holt's damped trend:
+growth carries on but fades). A backtest refits every model on the 36 months
+to November 2025 and scores its 12-month forecast against the catalogue.
+
+Close approaches between two groups scale with the product of their sizes
+(density squared), calibrated on that snapshot's engine run. The same scaling
+carries the summed collision probability (Pc from `pipeline/pg/pc.py`), so the
+detection rate and the collision risk are forecast month by month for every
+model. Usage is in the script's docstring.
+
+| 9 Dec 2026 snapshot | today | linear | exponential | quadratic | damped |
+|---|---|---|---|---|---|
+| objects in LEO, Dec 2028 | 31,205 | 36,562 | 41,654 | 42,234 | 33,353 |
+| close approaches < 1 km per day, Dec 2028 | 4,531 | 8,123 | 12,075 | 10,889 | 4,830 |
+| collision risk, Dec 2028 (today = 100) | 100 | 184 | 274 | 250 | 108 |
+| backtest: mean error over 12 months | | 3.2% | 0.7% | 1.8% | 0.7% |
+
+The risk is an index because its level depends on the assumed 1 km position
+error. Taken literally, today's summed Pc (0.17 a day) would mean about 62
+collisions a year, far more than are observed; Starlink × Starlink pairs carry
+75% of it. The damped model stays nearly flat for Starlink because the
+catalogued Starlink count barely moved in the last three months (+60, +59,
+−32); the data alone cannot say whether that is a pause, more deorbits, or
+recent launches not catalogued yet.
 
 `analysis/boids/run_boids.py` runs the avoidance layer as a batch: every
 near-circular object (24,333 today) as an agent on its 25 km shell, 4 simulated

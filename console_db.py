@@ -152,6 +152,10 @@ def forecast(snapshot: str) -> dict | None:
         with pairs.open(encoding="utf-8") as fh:
             out["pairs"] = [{k: (v if k == "pair" else float(v)) for k, v in r.items()}
                             for r in list(csv.DictReader(fh))[:6]]
+    # per-model, per-group paths and per-pair rates for the dashboard's forecast explorer
+    series = folder / "forecast_series.json"
+    if series.exists():
+        out["series"] = json.loads(series.read_text(encoding="utf-8"))
     return out
 
 
@@ -243,6 +247,88 @@ def decode_borders(path: Path) -> list[list[list[float]]]:
             pts.append([round(x * sx + tx, 2), round(y * sy + ty, 2)])
         lines.append(pts)
     return lines
+
+
+SHORT_COUNTRY = {"United States of America": "United States", "Dem. Rep. Congo": "DR Congo",
+                 "Central African Rep.": "C. African Rep.", "Bosnia and Herz.": "Bosnia & Herz."}
+
+
+def _decoded_arcs(topo: dict) -> list[list[tuple[float, float]]]:
+    """Every arc of a TopoJSON topology as absolute lon/lat points."""
+    sx, sy = topo["transform"]["scale"]
+    tx, ty = topo["transform"]["translate"]
+    out = []
+    for arc in topo["arcs"]:
+        x = y = 0
+        pts = []
+        for dx, dy in arc:                                 # delta-encoded, quantized
+            x += dx
+            y += dy
+            pts.append((x * sx + tx, y * sy + ty))
+        out.append(pts)
+    return out
+
+
+def _inside(lon: float, lat: float, ring: list[tuple[float, float]]) -> bool:
+    """Even-odd point-in-polygon test in lon/lat."""
+    hit = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+    return hit
+
+
+def _label_point(ring: list[tuple[float, float]]) -> tuple[float, float, float]:
+    """Area (km^2, flat approximation) and a point inside the ring for its label."""
+    lat0 = sum(p[1] for p in ring) / len(ring)
+    kx, ky = 111.32 * math.cos(math.radians(lat0)), 110.57    # km per degree near the ring
+    a = cx = cy = 0.0
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        c = x1 * y2 - x2 * y1                              # shoelace terms
+        a += c
+        cx += (x1 + x2) * c
+        cy += (y1 + y2) * c
+    if abs(a) < 1e-12:
+        return 0.0, ring[0][0], ring[0][1]
+    cx, cy = cx / (3 * a), cy / (3 * a)
+    area = abs(a) / 2 * kx * ky
+    if _inside(cx, cy, ring):
+        return area, cx, cy
+    # centroid outside (concave shapes such as Norway): middle of the widest span at the centroid's latitude
+    xs = sorted(x1 + (cy - y1) * (x2 - x1) / (y2 - y1)
+                for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]) if (y1 > cy) != (y2 > cy))
+    spans = [(xs[i + 1] - xs[i], (xs[i] + xs[i + 1]) / 2) for i in range(0, len(xs) - 1, 2)]
+    return area, (max(spans)[1] if spans else cx), cy
+
+
+def country_labels(path: Path) -> list[list]:
+    """One label per country: [name, lon, lat, area_km2] at a point inside its largest polygon."""
+    topo = json.loads(path.read_text(encoding="utf-8"))
+    arcs = _decoded_arcs(topo)
+    out = []
+    for g in topo["objects"]["countries"]["geometries"]:
+        name = (g.get("properties") or {}).get("name")
+        polys = g.get("arcs", [])
+        if not name or not polys:
+            continue
+        if g["type"] == "Polygon":
+            polys = [polys]
+        best = (0.0, 0.0, 0.0)
+        for poly in polys:
+            ring: list[tuple[float, float]] = []
+            for i in poly[0]:                              # outer ring only; holes do not move the label much
+                pts = arcs[i] if i >= 0 else arcs[~i][::-1]  # negative index = arc reversed
+                ring.extend(pts if not ring else pts[1:])   # consecutive arcs share their end point
+            # unwrap longitudes so a ring across the antimeridian (Fiji, Chukotka) stays one shape
+            for k in range(1, len(ring)):
+                d = ring[k][0] - ring[k - 1][0]
+                if abs(d) > 180:
+                    ring[k] = (ring[k][0] - 360 * round(d / 360), ring[k][1])
+            best = max(best, _label_point(ring))
+        area, lon, lat = best
+        lon = (lon + 180) % 360 - 180
+        out.append([SHORT_COUNTRY.get(name, name), round(lon, 2), round(lat, 2), round(area)])
+    return sorted(out, key=lambda r: -r[3])                # largest first: they win label collisions
 
 
 def safe_json(value):

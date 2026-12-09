@@ -816,6 +816,7 @@
         `</div>`
       : "") +
     `<div class="sep"></div>` +
+    (D.countries && D.countries.length ? `<label><input type="checkbox" data-layer="countries" checked>Country names</label>` : "") +
     (window.Boids ? `<label title="Payloads steer around predicted close approaches on their altitude shell (what-if, not flight dynamics)"><input type="checkbox" data-layer="boids"><i class="sw" style="background:${COLOR_BURN}"></i>Avoidance layer (boids)</label>` : "") +
     `<label title="Propagate only objects in sky tiles the camera can see"><input type="checkbox" data-layer="cull" checked>Camera culling</label>` +
     `<label><input type="checkbox" data-layer="tiles">Show sky tiles</label>`;
@@ -827,6 +828,7 @@
     else if (l === "cull") { cull.on = e.target.checked; updateCullHud(); requestState(true); }
     else if (l === "tiles") { cull.tiles = e.target.checked; updateTileLines(); }
     else if (l === "boids") setBoids(e.target.checked);
+    else if (l === "countries") countryNames.on = e.target.checked;
     else layerState.show[+l] = e.target.checked ? 1 : 0;
     objMat.uniforms.show.value.fromArray(layerState.show);
     evMat.uniforms.flashes.value = layerState.flashes ? 1 : 0;
@@ -1888,6 +1890,49 @@
       el.style.top = ((1 - poleV.y) / 2) * h + "px";
     });
   }
+  // Country names (D.countries: [name, lon, lat, area km²], largest first). Each frame a label shows when its
+  // point faces the camera, the country is big enough on screen for the text, and no larger country's label
+  // is already there, so more names appear as you zoom in.
+  const countryNames = { on: true };
+  const CN = (D.countries || []).map(([name, lon, lat, area]) => {
+    const el = document.createElement("span");
+    el.textContent = name.toUpperCase();
+    $("countryNames").appendChild(el);
+    const rl = (lon * Math.PI) / 180, rb = (lat * Math.PI) / 180;
+    // Earth-fixed frame of the globe mesh: pole on local +z, longitude 0 on +x
+    const local = new THREE.Vector3(Math.cos(rb) * Math.cos(rl), Math.cos(rb) * Math.sin(rl), Math.sin(rb)).multiplyScalar(RE);
+    return { el, local, rkm: Math.sqrt(area / Math.PI), w: 0, h: 0, shown: false };
+  });
+  const cnV = new THREE.Vector3(), cnRects = [];
+  function hideCountry(c) { if (c.shown) { c.el.style.display = "none"; c.shown = false; } }
+  function updateCountryNames() {
+    if (!CN.length) return;
+    if (!countryNames.on || dashOpen()) { CN.forEach(hideCountry); return; }
+    const w = stage.clientWidth, h = stage.clientHeight, cam = camera.position;
+    const pxPerUnit = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    earth.updateMatrixWorld();
+    cnRects.length = 0;
+    for (const c of CN) {
+      cnV.copy(c.local);
+      earth.localToWorld(cnV);
+      const dx = cam.x - cnV.x, dy = cam.y - cnV.y, dz = cam.z - cnV.z, dist = Math.hypot(dx, dy, dz);
+      const facing = (cnV.x * dx + cnV.y * dy + cnV.z * dz) / (cnV.length() * dist); // cos of the view angle
+      if (facing < 0.15) { hideCountry(c); continue; }
+      if (!c.w) { c.el.style.display = "block"; c.w = c.el.offsetWidth; c.h = c.el.offsetHeight; c.shown = true; }
+      // on-screen width of the country, foreshortened towards the limb
+      const rpx = ((c.rkm * KM) / dist) * pxPerUnit * Math.sqrt(facing);
+      if (2.6 * rpx < c.w) { hideCountry(c); continue; }
+      cnV.project(camera);
+      const x = ((cnV.x + 1) / 2) * w - c.w / 2, y = ((1 - cnV.y) / 2) * h - c.h / 2;
+      if (cnV.z > 1 || x < 0 || y < 0 || x + c.w > w || y + c.h > h) { hideCountry(c); continue; }
+      const r = [x - 4, y - 2, x + c.w + 4, y + c.h + 2];
+      if (cnRects.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { hideCountry(c); continue; }
+      cnRects.push(r);
+      if (!c.shown) { c.el.style.display = "block"; c.shown = true; }
+      c.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+      c.el.style.opacity = Math.min(1, (facing - 0.15) / 0.25).toFixed(2); // fade out towards the limb
+    }
+  }
   new ResizeObserver(resize).observe(stage);
   new ResizeObserver(() => drawTimelineBase()).observe(tl);
 
@@ -1928,6 +1973,7 @@
     }
     applyCamera();
     updatePoles();
+    updateCountryNames();
 
     // HUD
     $("clock").textContent = fmtUTC(clock.ms) + " UTC";

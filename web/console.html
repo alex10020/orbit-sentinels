@@ -163,6 +163,9 @@
   /* ---------- orientation, culling, owners ---------- */
   .pole { position: absolute; pointer-events: none; font: 700 12px var(--mono); color: var(--text);
     transform: translate(-50%, -50%); text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  #countryNames { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #countryNames span { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 10.5px var(--mono);
+    letter-spacing: .04em; color: var(--text); text-shadow: 0 0 3px #000, 0 0 2px #000; display: none; }
   #cull { margin-top: 6px; font: 11px var(--mono); color: var(--muted); }
   #layers .sep { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
   #layers .seg { display: flex; gap: 3px; margin: 2px 0 2px; }
@@ -192,6 +195,18 @@
   #dash .big { font: 600 22px var(--mono); display: block; }
   #dash small { color: var(--muted); font-size: 11px; }
   #dash code { font-family: var(--mono); }
+  #dash .fxbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 4px 0 8px; font-size: 12px; }
+  #dash .fxbar .seg { display: flex; gap: 3px; }
+  #dash .fxbar .btn { padding: 3px 9px; font-size: 11.5px; }
+  #dash .fxbar select { background: #101a2c; color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px;
+    padding: 3px 6px; font: 11.5px var(--sans); }
+  #dash .fxbar label, #dash .fxmodels label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+  #dash .fxmodels { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; margin-bottom: 4px; }
+  #dash .fxplot { position: relative; }
+  #dash .fxtip { position: absolute; pointer-events: none; display: none; background: var(--panel-solid);
+    border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; font: 11px var(--mono); white-space: nowrap; z-index: 2; }
+  #dash .fxtip div { display: flex; align-items: center; gap: 6px; }
+  #dash tr.off td { color: var(--faint); }
 
   @media (max-width: 860px) {
     #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto 1fr; }
@@ -207,6 +222,7 @@
 <body>
 <div id="app">
   <div id="stage">
+    <div id="countryNames"></div>
     <div id="loading">Initialising propagator…</div>
     <div id="hud">
       <div class="card" id="title">
