@@ -805,6 +805,7 @@
     });
   }
   $("layers").innerHTML =
+    `<div class="lhead"><span>Layers</span><button class="lx" data-lx title="Hide layers (L)" aria-label="Hide layers">×</button></div><div class="lbody">` +
     TYPE_NAMES.map((name, k) => `<label><input type="checkbox" data-layer="${k}" checked><i class="sw t" data-k="${k}" style="background:${TYPE_COLORS[k]}"></i>${name}<span class="count" data-k="${k}"></span></label>`).join("") +
     `<label style="margin-top:4px"><input type="checkbox" data-layer="flashes" checked><i class="sw" style="background:${SEV_COLORS[0]}"></i>Encounter flashes</label>` +
     `<label><input type="checkbox" data-layer="history"><i class="sw" style="background:${SEV_COLORS[1]};opacity:.5"></i>Encounter trail</label>` +
@@ -819,8 +820,20 @@
     (D.countries && D.countries.length ? `<label><input type="checkbox" data-layer="countries" checked>Country names</label>` : "") +
     (window.Boids ? `<label title="Payloads steer around predicted close approaches on their altitude shell (what-if, not flight dynamics)"><input type="checkbox" data-layer="boids"><i class="sw" style="background:${COLOR_BURN}"></i>Avoidance layer (boids)</label>` : "") +
     `<label title="Propagate only objects in sky tiles the camera can see"><input type="checkbox" data-layer="cull" checked>Camera culling</label>` +
-    `<label><input type="checkbox" data-layer="tiles">Show sky tiles</label>`;
+    `<label><input type="checkbox" data-layer="tiles">Show sky tiles</label></div>`;
   updateLayerCounts();
+  // × collapses the card to a small "Layers +" tab; clicking the tab (or L) brings it back
+  function setLayersOpen(open) {
+    const card = $("layers"), x = card.querySelector("[data-lx]");
+    card.classList.toggle("collapsed", !open);
+    x.textContent = open ? "×" : "+";
+    x.title = open ? "Hide layers (L)" : "Show layers (L)";
+    x.setAttribute("aria-label", x.title.replace(" (L)", ""));
+  }
+  $("layers").addEventListener("click", (e) => {
+    const collapsed = $("layers").classList.contains("collapsed");
+    if (collapsed || e.target.closest("[data-lx]")) setLayersOpen(collapsed);
+  });
   $("layers").addEventListener("change", (e) => {
     const l = e.target.dataset.layer;
     if (l === "flashes") layerState.flashes = e.target.checked;
@@ -1844,6 +1857,7 @@
     if (e.code === "Space") { e.preventDefault(); setPlaying(!clock.playing); }
     else if (e.key === "Escape") { clearSelection(); flyTo(new THREE.Vector3(), 26); }
     else if (e.key === "f" || e.key === "F") $("follow").click();
+    else if (e.key === "l" || e.key === "L") setLayersOpen($("layers").classList.contains("collapsed"));
     else if (e.key === "ArrowRight") setTime(clock.ms + (e.shiftKey ? 600e3 : 60e3));
     else if (e.key === "ArrowLeft") setTime(clock.ms - (e.shiftKey ? 600e3 : 60e3));
     else if (e.key === "." || e.key === ">") setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(clock.speed) + 1)]);

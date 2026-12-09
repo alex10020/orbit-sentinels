@@ -54,7 +54,15 @@
   #check .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
   #check.ok .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   #check.bad .dot { background: var(--crit); }
-  #layers { padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+  #layers { padding: 8px 10px; }
+  #layers .lbody { display: flex; flex-direction: column; gap: 3px; }
+  #layers .lhead { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 4px;
+    font: 600 10.5px var(--sans); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  #layers .lx { background: none; border: 0; padding: 0 2px; color: var(--muted); font: 16px/1 var(--sans); cursor: pointer; }
+  #layers .lx:hover { color: var(--text); }
+  #layers.collapsed { padding: 5px 10px; cursor: pointer; }
+  #layers.collapsed .lbody { display: none; }
+  #layers.collapsed .lhead { margin: 0; }
   #layers label { display: flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; font-size: 12px; }
   #layers input { accent-color: var(--accent); margin: 0; }
   .sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
@@ -64,7 +72,8 @@
   #legend span { display: inline-flex; gap: 5px; align-items: center; }
   #citation { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--faint); }
   #hint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); font-size: 11.5px;
-    color: var(--muted); padding: 5px 10px; white-space: nowrap; transition: opacity .6s; }
+    color: var(--muted); padding: 5px 10px; white-space: nowrap; transition: opacity .6s;
+    pointer-events: none; } /* text only: it overlaps the Layers card and, faded out, still caught its clicks */
   #tooltip { position: absolute; pointer-events: none; padding: 6px 9px; font-size: 12px; display: none;
     white-space: nowrap; z-index: 5; }
   #tooltip .t { color: var(--muted); font: 11px var(--mono); }
