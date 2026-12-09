@@ -40,3 +40,12 @@ pipeline/data/
 *cdm*.json
 *cdm*.csv
 results_with_cdm.html
+# PostgreSQL validation reports and the daily job's copies include boxscore totals and CDM counts
+pipeline/results/validation_pg_*.txt
+
+# Forecast outputs: regenerate with analysis/forecast_2028.py
+analysis/output/
+
+# Built console page (console.py's default output): --from-db builds embed CDM Pc values.
+# The leading slash keeps the web/console.html template tracked.
+/console.html

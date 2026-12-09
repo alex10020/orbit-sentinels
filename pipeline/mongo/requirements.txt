@@ -1,0 +1,4 @@
+# pipeline/mongo (raw document store). Python 3.10 or newer.
+pymongo>=4.10            # MongoDB driver (Atlas or a local server)
+python-dotenv>=1.0        # reads MONGODB_URI from .env
+certifi                   # CA bundle for Atlas TLS on Windows

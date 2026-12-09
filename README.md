@@ -74,10 +74,11 @@ cp .env.example .env           # then fill in your Space-Track credentials
 
 python main.py                 # 10-minute smoke test, first 1,000 objects
 python main.py --full          # full 72-hour forecast over the LEO catalog
+python console.py --open       # interactive 3D console   -> console.html
 python visualize.py --open     # static 3D encounter map  -> index.html
 python simulate.py --open      # animated orbital playback -> simulation.html
 python report.py --open        # engine evidence & results -> results.html
-python test_sentinel.py        # 28 correctness tests, no pytest required
+python test_sentinel.py        # 34 correctness tests, no pytest required
 ```
 
 ### Useful invocations
@@ -108,6 +109,8 @@ orbit-sentinels/
 ├── validator.py       Accuracy benchmarking of the screen
 ├── logger.py          Profiling, alert tables, pandas/JSON/CSV output
 ├── main.py            Pipeline orchestrator and CLI
+├── console.py         Interactive 3D console (globe, playback, avoidance) -> console.html
+├── web/               Console page, its JS, the avoidance planner and vendored libraries
 ├── visualize.py       Plotly 3D globe of encounters -> index.html
 ├── simulate.py        Animated orbital playback -> simulation.html
 ├── report.py          Evidence + validation dashboard -> results.html
@@ -169,10 +172,11 @@ The fix is the standard SSA screening-volume approach, in two stages:
 
 1. **Coarse pass.** Query the tree at a radius large enough to bracket any
    encounter reachable within one step: `R = threshold + v_max · dt/2`, which
-   is **485 km** for a 1-minute step and a 16 km/s maximum closing speed. Any
+   is **575 km** for a 1-minute step and a 19 km/s maximum closing speed. Any
    pair that conjuncts during the step must appear in this result, as long as
-   it closes slower than that assumed maximum. A later run found two encounters
-   above 16 km/s, so the assumed maximum will be raised.
+   it closes slower than that assumed maximum. The first runs assumed 16 km/s
+   (485 km); the 31 Oct 2026 run then found two encounters at up to 16.54 km/s,
+   so the default is now 19 km/s, below the database's physical limit of 22 km/s.
 2. **Fine pass.** For each candidate, solve for the closest approach assuming
    linear relative motion across the step. For relative position `Δr` and
    relative velocity `Δv`, the minimising offset is `t* = −(Δr·Δv)/|Δv|²`,
@@ -193,14 +197,118 @@ polishes the closest encounters against true SGP4 geometry (below).
 
 ## Seeing the results
 
-Three HTML pages, each answering a different question. All are generated
-locally and open straight in a browser.
+Four HTML pages. All are generated locally, are a single standalone file, and
+open straight in a browser with no server and no network.
 
 | Command | Output | What it shows |
 |---|---|---|
-| `python report.py --open` | `results.html` | **Start here.** The numbers and the proof behind them |
+| `python console.py --open` | `console.html` | **The interactive console.** Globe, playback, conjunctions and avoidance in one 3D interface |
+| `python report.py --open` | `results.html` | The numbers and the proof behind them |
 | `python visualize.py --open` | `index.html` | *Where* conjunctions happen &mdash; static 3D map |
 | `python simulate.py --open` | `simulation.html` | *How* they happen &mdash; animated orbits, play/pause |
+
+### `console.html` &mdash; the Sentinel Console
+
+One interactive 3D interface for the whole forecast, built for this project
+rather than on a GIS stack (three.js and satellite.js are inlined, nothing
+else is needed):
+
+- **Globe and playback.** The whole screened catalog (~30,000 objects) moves
+  on a rotating, sunlit Earth from real time up to an hour per second, across
+  the full forecast window. Layers toggle payloads, rocket bodies and debris.
+- **Conjunctions.** Each encounter flashes at its TCA, coloured by miss
+  distance. A timeline of encounter density can be scrubbed, and a linked
+  table can be filtered by miss distance, debris, speed and name. Clicking an
+  encounter (in the table or on the globe) flies the camera to it, draws both
+  orbits, plots range against time and pauses at closest approach.
+- **Avoidance maneuver planner** (`web/avoidance.js`). For the selected
+  encounter it finds the cheapest single impulsive burn that lifts the miss
+  distance to a target (0.5–5 km). It searches the six RTN directions at lead
+  times of ½, 1, 2 and 4 orbits. The plan shows as a table (earlier burns cost
+  less), a post-burn track in 3D, a post-burn range curve, and an
+  encounter-plane chart. Direction, lead time and Δv can also be set by hand.
+  It defaults to maneuvering the payload, and says so when neither object can
+  maneuver.
+
+**How it stays fast and correct.** The page does not hold precomputed frames.
+It gets the element sets and propagates them in the browser with
+[satellite.js](https://github.com/shashwatak/satellite-js), a port of the same
+Vallado SGP4 code that python-sgp4 wraps, inside a Web Worker. The GPU
+extrapolates each object between worker updates. On load, the page
+re-propagates a sample of objects that `console.py` embedded python-sgp4
+positions for, and the header shows the worst disagreement (typically under a
+metre). The conjunctions are not recomputed: they come from
+`conjunction_alerts.csv` exactly as `main.py` wrote them.
+
+**How the avoidance planner works.** It takes the maneuvering object's SGP4
+state at the burn, adds the Δv, and integrates the burned and unburned states
+side by side (two-body + J2, RK4, 5 s steps). The difference between them is
+the burn's displacement, which is added to the SGP4 track, so force-model
+error largely cancels. The search uses the burn's linear response. Every
+recommended burn is then checked with a full nonlinear integration and an
+exact-SGP4 closest-approach search. The tests in `web/avoidance.test.js`
+compare the integrator with the Clohessy-Wiltshire solution and the
+closest-approach search with brute force. *Limits:* single impulsive burns
+only. The post-burn track is not re-screened against the rest of the catalog,
+and the planner works on miss distance, not probability of collision. The
+page labels it illustrative. The separate Pc estimate (`pipeline/README.md`) has to assume a
+position error, since public element sets carry no covariance.
+
+```bash
+python console.py --open                        # latest run, closest 25,000 encounters
+python console.py --limit 0 --output docs/console.html
+```
+
+`--limit` caps the encounters embedded in the page (closest first). The page
+also embeds every screened object's element set, about 7 MB for a full LEO
+catalog.
+
+**Building from the database.** `--from-db` builds the page from PostgreSQL
+(see `pipeline/README.md`) instead of the local CSV. It pins the page to one
+engine run and to the catalog snapshot that run screened, so a page never
+mixes a run with a newer catalog:
+
+```bash
+python console.py --from-db --open                          # latest run in the database
+python console.py --from-db --run 20261209T170441Z --output console.html
+```
+
+A database build adds:
+
+- **Dashboard** (button or `D`, code in `web/dashboard.js`): the 2028 LEO
+  population forecast with its linear and exponential trends, close
+  approaches per day today and in December 2028, encounters and objects per
+  25 km altitude shell, the collision-probability summary, the avoidance-layer
+  results and every check in `pipeline/pg/03_validation.sql` with its status.
+- **Pc per encounter** in the encounter panel (from `pipeline/pg/pc.py`).
+- **Colour by owner**: the three largest owners and "Other", in colours that
+  stay distinct under the common colour-vision deficiencies.
+
+Every build also draws country borders, a 15° graticule with the equator and
+prime meridian highlighted, and the rotation axis with N and S labels.
+
+**Avoidance layer (boids).** The "Avoidance layer" toggle runs the boids model
+of `analysis/boids` live, in its own worker (`web/boids.js`, the same rules as
+the Python version). Near-circular objects become agents on the sphere of
+their 25 km shell, started from their SGP4 state at the clock. Payloads steer
+around predicted close approaches; debris and rocket bodies cannot. Payloads
+that are steering light up, and the header counts close passes and
+manoeuvres since the layer started. It is a behavioural what-if, not flight
+dynamics. One step takes about 100 ms for 24,000 agents, so the layer keeps up
+to about 60× real time; faster, it restarts from SGP4 every 15 simulated
+minutes.
+
+**Camera culling.** The worker runs SGP4 only for objects the camera can see.
+The sky is cut into 288 tiles (15° in right ascension and declination, in the
+inertial frame); each update the page sends the tiles in view, widened by how
+far an object moves before the next update. The worker places an object
+without propagating it by rotating its last SGP4 position in its orbit plane
+at the mean motion, and fully re-propagates every object at least every 30
+simulated minutes. Eccentric orbits (e > 0.05) are always propagated. The
+header shows how many objects were propagated; "Show sky tiles" draws the
+tiles in view. With the whole Earth in view most tiles are visible, so the
+saving comes when zoomed in (about 9,000 of 28,800 objects around one
+encounter).
 
 ### `results.html` &mdash; the evidence report
 
@@ -249,6 +357,42 @@ Nothing is hidden in the HTML. Everything comes from files you can open:
 - `logs/validation_<run>.json` &mdash; the validation metrics in full
 - `logs/sentinel_<run>.log` &mdash; the complete run transcript
 
+The console bundles [three.js](https://threejs.org) r149 and satellite.js 5.0.0
+(both MIT) and Natural Earth 1:110m land and country outlines via
+[world-atlas](https://github.com/topojson/world-atlas) (public domain, packaged
+under ISC) in `web/vendor/`.
+
+### 2028 forecast and the avoidance layer
+
+`analysis/forecast_2028.py` rebuilds the LEO population month by month from one
+catalog snapshot and extends it to December 2028 with linear and exponential
+trends; close approaches scale with density squared, calibrated on that
+snapshot's engine run (usage in its docstring).
+
+`analysis/boids/run_boids.py` runs the avoidance layer as a batch: every
+near-circular object (24,333 today) as an agent on its 25 km shell, 4 simulated
+hours per scenario, steering off and on, for today and the two 2028
+populations. `web/boids.js` is the same model for the console;
+`node web/boids.test.js` checks that it reproduces the Python run
+(`analysis/boids/fixture_small.json`).
+
+```bash
+python analysis/boids/run_boids.py              # -> analysis/output/boids_20261209/
+node web/boids.test.js
+```
+
+| per day | today | 2028 linear | 2028 exponential |
+|---|---|---|---|
+| close passes < 1 km, steering off → on | 44,562 → 4,278 | 101,772 → 7,800 | 164,322 → 12,498 |
+| manoeuvres | 227,646 | 449,256 | 691,062 |
+| unavoidable passes (one side cannot steer) | 3,036 | 2,844 | 2,712 |
+
+Read the ratios, not the counts. Without steering, the 2D shells give 11.4×
+the engine's 3D rate for the same objects, because flattening a shell merges
+Starlink sub-shells a few km apart that never meet in 3D. Most of the
+unavoidable passes are debris against debris. The steering effort the model
+reports (about 18 m/s per manoeuvre) is kinematic, not a burn plan.
+
 ---
 
 ## Physical filtering — why the raw output is wrong without it
@@ -265,7 +409,7 @@ this gate the top of the table is ISS (ZVEZDA) vs ISS (DESTINY), CSS (TIANHE-1)
 vs CSS (WENTIAN), and similar — reported at 0.000 km miss distance and
 0.000 km/s relative speed, because they are the same physical structure. A
 genuine LEO conjunction between independent objects closes at hundreds of m/s
-to ~16 km/s. On a one-hour full-catalog run this filter alone collapsed 4,731
+to ~16.5 km/s. On a one-hour full-catalog run this filter alone collapsed 4,731
 raw detections into 54 real ones.
 
 **2. Epoch-age gate (`--max-epoch-age`, default 14 days).**

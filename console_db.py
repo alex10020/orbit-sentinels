@@ -1,0 +1,256 @@
+"""Console inputs from the PostgreSQL database and the analysis outputs.
+
+``console.py --from-db --run <engine_run_id>`` builds the page from one engine run and the
+catalog snapshot that run screened (pinned: the page never mixes a run with a newer catalog).
+This module also assembles the dashboard: 2028 forecast, encounters per altitude shell,
+validation results, collision probability and the boids avoidance results.
+"""
+from __future__ import annotations
+
+import csv
+import importlib.util
+import json
+import math
+import os
+from collections import Counter
+from datetime import timezone
+from decimal import Decimal
+from pathlib import Path
+
+import pandas as pd
+
+import config
+
+ANALYSIS = config.BASE_DIR / "analysis" / "output"
+SHELL_KM = 25            # altitude shell width, the same as the forecast's density fit
+TOP_OWNERS = 3           # owners coloured individually (3 hues pass all-pairs CVD checks); the rest are "Other"
+SHORT_OWNER = {"US": "United States", "PRC": "China", "CIS": "Russia (CIS)", "UK": "United Kingdom",
+               "FR": "France", "JPN": "Japan", "IND": "India", "ESA": "ESA", "GLOB": "Globalstar"}
+
+
+def connect():
+    from dotenv import load_dotenv
+    import psycopg
+    load_dotenv(config.BASE_DIR / ".env")                     # PG* settings; never printed
+    return psycopg.connect(dbname=os.getenv("PGDATABASE", "orbital_sentinel"))
+
+
+def _has_table(con, name: str) -> bool:
+    return con.execute("SELECT to_regclass(%s) IS NOT NULL", (name,)).fetchone()[0]
+
+
+def load_run(con, run_id: str | None) -> dict:
+    row = con.execute(
+        "SELECT engine_run_id, snapshot_id, window_start_utc, window_hours, step_minutes, threshold_km, "
+        "screening_speed_km_s, screening_radius_km, max_epoch_age_days, objects_screened, distinct_encounters, "
+        "wall_clock_s FROM engine_run WHERE engine_run_id = COALESCE(%s, (SELECT max(engine_run_id) FROM engine_run))",
+        (run_id,)).fetchone()
+    if not row:
+        raise SystemExit(f"No engine run {run_id or '(any)'} in the database; load it with pipeline/pg/load.py.")
+    keys = ["engine_run_id", "snapshot_id", "window_start_utc", "window_hours", "step_minutes", "threshold_km",
+            "screening_speed_km_s", "screening_radius_km", "max_epoch_age_days", "objects", "distinct_encounters",
+            "wall_clock_seconds"]
+    run = dict(zip(keys, row))
+    run["window_start_utc"] = run["window_start_utc"].astimezone(timezone.utc).isoformat()
+    return run
+
+
+def load_alerts(con, run: dict) -> pd.DataFrame:
+    pc = _has_table(con, "pc_estimate")
+    sql = ("SELECT a.tca_utc, a.norad_1, a.norad_2, a.miss_distance_km, a.relative_speed_km_s, a.altitude_km, "
+           "a.x_km, a.y_km, a.z_km, a.refined, a.lat_deg, a.lon_deg"
+           + (", p.pc, p.pc_max" if pc else "") +
+           " FROM conjunction_alert a"
+           + (" LEFT JOIN pc_estimate p ON p.engine_run_id = a.engine_run_id AND p.norad_1 = a.norad_1 "
+              "AND p.norad_2 = a.norad_2 AND p.sigma_km = 1" if pc else "") +
+           " WHERE a.engine_run_id = %s ORDER BY a.miss_distance_km")
+    cur = con.execute(sql, (run["engine_run_id"],))
+    frame = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
+    frame["tca"] = pd.to_datetime(frame["tca_utc"], utc=True)
+    return frame
+
+
+def load_population(con, run: dict, required: set[int]) -> list[dict]:
+    """The run's screenable objects (SQL filter, check V7) plus every object named in an alert,
+    as GP-style records with the element set each had in the screened snapshot."""
+    cur = con.execute(
+        "SELECT o.norad_cat_id, o.object_name, o.object_type, o.country_code, e.epoch_utc, e.mean_motion_rev_day, "
+        "e.eccentricity, e.tle_line1, e.tle_line2 "
+        "FROM snapshot_member m JOIN space_object o USING (norad_cat_id) JOIN element_set e USING (gp_id) "
+        "WHERE m.snapshot_id = %s AND (m.norad_cat_id IN (SELECT norad_cat_id FROM v_screenable_object "
+        "WHERE engine_run_id = %s) OR m.norad_cat_id = ANY(%s)) ORDER BY m.norad_cat_id",
+        (run["snapshot_id"], run["engine_run_id"], sorted(required)))
+    return [{"NORAD_CAT_ID": n, "OBJECT_NAME": name, "OBJECT_TYPE": typ, "COUNTRY_CODE": cc,
+             "EPOCH": ep.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f"),
+             "MEAN_MOTION": mm, "ECCENTRICITY": ecc, "TLE_LINE1": l1, "TLE_LINE2": l2}
+            for n, name, typ, cc, ep, mm, ecc, l1, l2 in cur.fetchall()]
+
+
+def owners_payload(con, codes: list[str | None]) -> tuple[list[int], dict]:
+    """Owner index per object (top owners by count, then Other) and the legend."""
+    counts = Counter(c or "—" for c in codes)
+    top = [c for c, _ in counts.most_common(TOP_OWNERS)]
+    names = dict(con.execute("SELECT spadoc_cd, country_name FROM country").fetchall())
+    index = {c: i for i, c in enumerate(top)}
+    other = len(top)
+
+    def label(code):
+        # Space-Track names are upper case and long ("COMMONWEALTH OF INDEPENDENT STATES")
+        if code in SHORT_OWNER:
+            return SHORT_OWNER[code]
+        return (names.get(code) or code).title()
+    legend = {"codes": top + ["OTHER"],
+              "names": [label(c) for c in top] + ["Other owners"],
+              "counts": [counts[c] for c in top] + [sum(v for c, v in counts.items() if c not in index)]}
+    return [index.get(c or "—", other) for c in codes], legend
+
+
+# --------------------------------------------------------------------------- #
+# Dashboard
+# --------------------------------------------------------------------------- #
+def shells(alerts: pd.DataFrame, altitudes: list[float], hours: float) -> dict:
+    """Objects and sub-1 km encounters per day in each 25 km altitude shell (LEO)."""
+    days = hours / 24.0
+    lo, hi = 200, 2000
+    edges = list(range(lo, hi + SHELL_KM, SHELL_KM))
+    nb = len(edges) - 1
+    obj = [0] * nb
+    for a in altitudes:
+        b = int((a - lo) // SHELL_KM)
+        if 0 <= b < nb:
+            obj[b] += 1
+    enc1 = [0] * nb
+    enc5 = [0] * nb
+    for alt, miss in zip(alerts["altitude_km"], alerts["miss_distance_km"]):
+        b = int((alt - lo) // SHELL_KM)
+        if 0 <= b < nb:
+            enc5[b] += 1
+            enc1[b] += miss < 1
+    return {"lo_km": edges[:-1], "width_km": SHELL_KM, "objects": obj,
+            "lt1km_per_day": [round(v / days, 2) for v in enc1], "lt5km_per_day": [round(v / days, 2) for v in enc5]}
+
+
+def forecast(snapshot: str) -> dict | None:
+    folder = ANALYSIS / f"forecast_{snapshot}"
+    path = folder / "forecast_summary.json"
+    if not path.exists():
+        return None
+    out = json.loads(path.read_text(encoding="utf-8"))
+    # monthly LEO total (analyst objects excluded) from 2000, then the two trends to 2028
+    hist = pd.read_csv(folder / "population_history_monthly.csv", parse_dates=["date"])
+    hist = hist[hist["date"] >= "2000-01-01"]
+    groups = [c for c in hist.columns if c not in ("date", "ANALYST")]
+    out["history"] = {"date": hist["date"].dt.strftime("%Y-%m").tolist(),
+                      "total": hist[groups].sum(axis=1).astype(int).tolist()}
+    fc = pd.read_csv(folder / "population_forecast_2028.csv", parse_dates=["date"])
+    fc = fc[fc["group"] != "ANALYST"].groupby("date")[["linear", "exponential"]].sum().reset_index()
+    out["projection"] = {"date": fc["date"].dt.strftime("%Y-%m").tolist(),
+                         "linear": fc["linear"].round().astype(int).tolist(),
+                         "exponential": fc["exponential"].round().astype(int).tolist()}
+    pairs = folder / "conjunction_forecast_2028.csv"
+    if pairs.exists():
+        with pairs.open(encoding="utf-8") as fh:
+            out["pairs"] = [{k: (v if k == "pair" else float(v)) for k, v in r.items()}
+                            for r in list(csv.DictReader(fh))[:6]]
+    return out
+
+
+def boids(snapshot: str) -> dict | None:
+    path = ANALYSIS / f"boids_{snapshot}" / "boids_summary.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+VALIDATION_SQL = config.BASE_DIR / "pipeline" / "pg" / "03_validation.sql"
+
+
+def _validate_module():
+    """pipeline/pg/validate.py, for its "-- name:" query parser (the folder is not a package)."""
+    path = VALIDATION_SQL.parent / "validate.py"
+    spec = importlib.util.spec_from_file_location("pg_validate", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def validation(con, run_id: str) -> list[dict]:
+    """Every check in pipeline/pg/03_validation.sql: worst status and the rows for this run."""
+    mod = _validate_module()
+    rank = {"FAIL": 3, "WARN": 2, "PASS": 1, "INFO": 0}
+    out = []
+    sql_text = VALIDATION_SQL.read_text(encoding="utf-8")
+    for name, sql in mod.queries(sql_text):
+        if not name.startswith("V"):
+            continue
+        cur = con.execute(sql)
+        cols = [d.name for d in cur.description]
+        if "status" not in cols:
+            continue
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        # keep the rows of this run (or rows without a run column: file- and snapshot-level checks)
+        mine = [r for r in rows if r.get("engine_run_id") in (None, run_id)] or rows
+        status = max((r["status"] for r in mine), key=lambda s: rank.get(s, 0), default="INFO")
+        show = [{k: (round(v, 4) if isinstance(v, float) else v if isinstance(v, (int, type(None))) else str(v))
+                 for k, v in r.items() if k != "status"} for r in mine[:4]]
+        code, _, title = name.partition(" ")
+        out.append({"id": code, "title": title, "status": status, "rows": show, "n_rows": len(mine)})
+    return out
+
+
+def pc_summary(con, run_id: str) -> dict | None:
+    if not _has_table(con, "pc_estimate"):
+        return None
+    row = con.execute(
+        "SELECT count(*), count(*) FILTER (WHERE pc >= 1e-4), count(*) FILTER (WHERE pc >= 1e-5), "
+        "count(*) FILTER (WHERE pc >= 1e-6), max(pc), max(hbr_m), min(hbr_m) "
+        "FROM pc_estimate WHERE engine_run_id = %s AND sigma_km = 1", (run_id,)).fetchone()
+    if not row or not row[0]:
+        return None
+    out = {"sigma_km": 1, "alerts": row[0], "ge_1e4": row[1], "ge_1e5": row[2], "ge_1e6": row[3],
+           "max_pc": row[4], "hbr_m_range": [row[6], row[5]], "cdm": []}
+    # Q7 of the validation file: our Pc against the public CDMs' PC, one row per assumed sigma
+    for name, sql in _validate_module().queries(VALIDATION_SQL.read_text(encoding="utf-8")):
+        if name.startswith("Q7 "):
+            cur = con.execute(sql)
+            cols = [d.name for d in cur.description]
+            # round(numeric) arrives as Decimal, which JSON cannot hold
+            out["cdm"] = [{k: (float(v) if isinstance(v, Decimal) else v) for k, v in zip(cols, r)}
+                          for r in cur.fetchall() if r[0] == run_id]
+    return out
+
+
+def decode_borders(path: Path) -> list[list[list[float]]]:
+    """Country borders from the world-atlas TopoJSON: every arc used by a country, as lon/lat lines."""
+    topo = json.loads(path.read_text(encoding="utf-8"))
+    sx, sy = topo["transform"]["scale"]
+    tx, ty = topo["transform"]["translate"]
+    used = set()
+
+    def walk(a):
+        for x in a:
+            if isinstance(x, list):
+                walk(x)
+            else:
+                used.add(x if x >= 0 else ~x)            # negative index = arc reversed
+    for g in topo["objects"]["countries"]["geometries"]:
+        walk(g.get("arcs", []))
+    lines = []
+    for i in sorted(used):
+        x = y = 0
+        pts = []
+        for dx, dy in topo["arcs"][i]:                     # delta-encoded, quantized
+            x += dx
+            y += dy
+            pts.append([round(x * sx + tx, 2), round(y * sy + ty, 2)])
+        lines.append(pts)
+    return lines
+
+
+def safe_json(value):
+    """NaN/inf -> None so the page's JSON stays valid."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: safe_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [safe_json(v) for v in value]
+    return value

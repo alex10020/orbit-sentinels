@@ -408,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_summary = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "window_start_utc": grid.start.isoformat(),
         "window_hours": args.hours,
         "step_minutes": args.step,
         "threshold_km": args.threshold,

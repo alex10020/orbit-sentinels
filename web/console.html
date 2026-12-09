@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel Console</title>
+<style>
+  :root {
+    --bg: #04060b;
+    --panel: rgba(10, 16, 28, 0.86);
+    --panel-solid: #0a101c;
+    --line: rgba(120, 160, 210, 0.16);
+    --line-strong: rgba(120, 160, 210, 0.32);
+    --text: #dbe6f5;
+    --muted: #8295b0;
+    --faint: #5a6c86;
+    --accent: #5cc8ff;
+    --payload: #5cc8ff;
+    --rocket: #ffb547;
+    --debris: #c3cddb;
+    --other: #a78bfa;
+    --crit: #ff4d4f;
+    --warn: #ff9f40;
+    --watch: #ffd84d;
+    --obj-a: #5cffb0;
+    --obj-b: #ff6bd5;
+  --burn: #5cffb0;
+    --ok: #5cffb0;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 var(--sans); overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  #app { position: fixed; inset: 0; display: grid;
+    grid-template-columns: 1fr 380px; grid-template-rows: 1fr auto; }
+  #stage { position: relative; grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; }
+  #stage canvas.gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  #stage canvas.gl.dragging { cursor: grabbing; }
+
+  /* ---------- header overlay ---------- */
+  #hud { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; gap: 10px;
+    align-items: flex-start; pointer-events: none; flex-wrap: wrap; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: auto; }
+  #title { padding: 10px 14px; }
+  #title h1 { margin: 0; font-size: 15px; letter-spacing: .02em; font-weight: 650; }
+  #title h1 span { color: var(--accent); }
+  #stats { display: flex; gap: 16px; margin-top: 6px; flex-wrap: wrap; }
+  .stat b { display: block; font: 600 14px var(--mono); }
+  .stat small { color: var(--muted); font-size: 11px; }
+  #check { margin-top: 8px; font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  #check .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+  #check.ok .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  #check.bad .dot { background: var(--crit); }
+  #layers { padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+  #layers label { display: flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; font-size: 12px; }
+  #layers input { accent-color: var(--accent); margin: 0; }
+  .sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+  #layers .count { color: var(--faint); font: 11px var(--mono); margin-left: auto; padding-left: 10px; }
+  #legend { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 12px; font-size: 11px;
+    color: var(--muted); padding: 6px 10px; flex-wrap: wrap; }
+  #legend span { display: inline-flex; gap: 5px; align-items: center; }
+  #citation { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--faint); }
+  #hint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); font-size: 11.5px;
+    color: var(--muted); padding: 5px 10px; white-space: nowrap; transition: opacity .6s; }
+  #tooltip { position: absolute; pointer-events: none; padding: 6px 9px; font-size: 12px; display: none;
+    white-space: nowrap; z-index: 5; }
+  #tooltip .t { color: var(--muted); font: 11px var(--mono); }
+  .tag { position: absolute; pointer-events: none; font: 600 11px var(--mono); padding: 2px 6px;
+    border-radius: 5px; background: rgba(4, 6, 11, .75); white-space: nowrap; transform: translate(10px, -50%); }
+  #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+    font-size: 13px; background: var(--bg); z-index: 20; transition: opacity .5s; }
+
+  /* ---------- side panel ---------- */
+  #panel { grid-column: 2; grid-row: 1 / span 2; background: var(--panel-solid); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; }
+  #panel section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  #panel h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .08em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  #panel h2 button { text-transform: none; letter-spacing: 0; }
+  .search { width: 100%; background: #060a13; border: 1px solid var(--line-strong); border-radius: 7px;
+    padding: 7px 10px; outline: none; }
+  .search:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .row label { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .row input[type=range] { flex: 1; accent-color: var(--accent); min-width: 90px; }
+  .row select { background: #060a13; border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 6px; }
+  .mono { font-family: var(--mono); }
+  .btn { background: #101a2c; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 9px;
+    cursor: pointer; font-size: 12px; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.on { background: #123049; border-color: var(--accent); color: #fff; }
+
+  #detail { display: none; }
+  #detail.show { display: block; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .obj { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+  .obj .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .obj .sub { color: var(--muted); font: 11px var(--mono); }
+  .obj.a { border-left: 3px solid var(--obj-a); }
+  .obj.b { border-left: 3px solid var(--obj-b); }
+  .kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .kv div small { display: block; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .kv div b { font: 600 14px var(--mono); }
+  #rangeChart { width: 100%; height: 130px; display: block; margin-top: 10px; }
+  #detailNote { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  #liveRange { font: 600 12px var(--mono); }
+  #detail { max-height: 64vh; overflow-y: auto; }
+
+  /* ---------- avoidance planner ---------- */
+  #avoid { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #avoid h2 { margin-bottom: 6px; }
+  #avoid .row label { color: var(--text); }
+  #avoid select { max-width: 150px; }
+  #avTable { width: 100%; border-collapse: collapse; margin-top: 8px; font: 11.5px var(--mono); }
+  #avTable th { color: var(--faint); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em;
+    text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+  #avTable td { padding: 4px; border-bottom: 1px solid rgba(120,160,210,.06); }
+  #avTable td.r, #avTable th.r { text-align: right; }
+  #avTable tr.pick { cursor: pointer; }
+  #avTable tr.pick:hover td { background: rgba(92, 255, 176, .06); }
+  #avTable tr.on td { background: rgba(92, 255, 176, .13); }
+  #avDvVal { font: 600 12px var(--mono); min-width: 64px; text-align: right; }
+  #avSummary { margin-top: 8px; font-size: 12px; line-height: 1.5; }
+  #avSummary b { font-family: var(--mono); }
+  #avSummary .ok { color: var(--ok); }
+  #avSummary .warn { color: var(--warn); }
+  #planeChart { width: 100%; height: 190px; display: block; margin-top: 8px; }
+  #avFoot { color: var(--faint); font-size: 11px; margin-top: 6px; }
+  #avoid .actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+
+  #listWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #listHead, .ev { display: grid; grid-template-columns: 58px 1fr 62px 52px; gap: 8px; align-items: center; }
+  #listHead { padding: 6px 14px; color: var(--faint); font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: .06em; border-bottom: 1px solid var(--line); }
+  #listHead span { cursor: pointer; user-select: none; }
+  #listHead span.sorted { color: var(--accent); }
+  #list { flex: 1; overflow-y: auto; min-height: 0; }
+  .ev { padding: 6px 14px; border-bottom: 1px solid rgba(120,160,210,.06); cursor: pointer; }
+  .ev:hover { background: rgba(92, 200, 255, .06); }
+  .ev.sel { background: rgba(92, 200, 255, .13); }
+  .ev .names { min-width: 0; font-size: 12px; }
+  .ev .names div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev .names div + div { color: var(--muted); }
+  .ev .t { font: 11px var(--mono); color: var(--muted); }
+  .ev .m { font: 600 12px var(--mono); text-align: right; }
+  .ev .v { font: 11px var(--mono); color: var(--muted); text-align: right; }
+  #listFoot { padding: 6px 14px; color: var(--faint); font-size: 11px; border-top: 1px solid var(--line); }
+
+  /* ---------- transport / timeline ---------- */
+  #transport { grid-column: 1; grid-row: 2; background: var(--panel-solid); border-top: 1px solid var(--line);
+    padding: 8px 14px 10px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
+  #controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #play { width: 34px; height: 30px; font-size: 14px; display: grid; place-items: center; }
+  #clock { font: 600 14px var(--mono); }
+  #clockSub { font: 11px var(--mono); color: var(--muted); }
+  #speeds { display: flex; gap: 3px; }
+  #speeds .btn { padding: 3px 7px; font: 11px var(--mono); }
+  #timeline { grid-column: 1 / span 2; width: 100%; height: 54px; display: block; cursor: ew-resize; }
+
+  /* ---------- orientation, culling, owners ---------- */
+  .pole { position: absolute; pointer-events: none; font: 700 12px var(--mono); color: var(--text);
+    transform: translate(-50%, -50%); text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  #cull { margin-top: 6px; font: 11px var(--mono); color: var(--muted); }
+  #layers .sep { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #layers .seg { display: flex; gap: 3px; margin: 2px 0 2px; }
+  #layers .seg .btn { padding: 2px 8px; font-size: 11px; }
+  #layers .hint { color: var(--faint); font-size: 10.5px; white-space: normal; max-width: 210px; }
+
+  /* ---------- dashboard ---------- */
+  #dash { position: absolute; inset: 0; z-index: 15; background: rgba(4, 6, 11, .95); overflow-y: auto;
+    padding: 16px 18px 24px; display: none; }
+  #dash.show { display: block; }
+  #dash .dhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 13px; }
+  #dash .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+  #dash .tile { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  #dash .tile.wide { grid-column: 1 / -1; }
+  #dash h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  #dash .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  #dash svg { display: block; max-width: 100%; height: auto; }
+  #dash table.mini { border-collapse: collapse; width: 100%; font: 11.5px var(--mono); margin-top: 8px; }
+  #dash table.mini th { color: var(--faint); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em;
+    text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  #dash table.mini td { padding: 4px 6px; border-bottom: 1px solid rgba(120,160,210,.06); }
+  #dash .r { text-align: right !important; }
+  #dash .chip { display: inline-block; font: 600 10.5px var(--mono); border: 1px solid; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  #dash .chk { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(120,160,210,.06);
+    font-size: 12px; align-items: start; }
+  #dash .stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #dash .big { font: 600 22px var(--mono); display: block; }
+  #dash small { color: var(--muted); font-size: 11px; }
+  #dash code { font-family: var(--mono); }
+
+  @media (max-width: 860px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto 1fr; }
+    #panel { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
+    #transport { grid-row: 2; }
+    #layers, #legend, #hint { display: none; }
+    #detail { max-height: none; overflow: visible; }
+    html, body { overflow: auto; }
+    #app { position: static; min-height: 100vh; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="loading">Initialising propagator…</div>
+    <div id="hud">
+      <div class="card" id="title">
+        <h1>Orbital <span>Sentinel</span> Console</h1>
+        <div id="stats"></div>
+        <div id="check"><span class="dot"></span><span id="checkText">Verifying browser SGP4 against the engine…</span></div>
+        <div id="cull"></div>
+        <div id="boidsHud" style="font: 11px var(--mono); color: var(--muted); margin-top: 2px; max-width: 520px"></div>
+      </div>
+      <div class="card" id="layers"></div>
+    </div>
+    <div class="card" id="hint">Drag to rotate · scroll to zoom · click an object or encounter</div>
+    <div class="card" id="tooltip"></div>
+    <div id="tags"></div>
+    <div class="card" id="legend">
+      <span><i class="sw" style="background:var(--crit)"></i>&lt; 1 km</span>
+      <span><i class="sw" style="background:var(--warn)"></i>1–2.5 km</span>
+      <span><i class="sw" style="background:var(--watch)"></i>2.5 km +</span>
+      <span><i class="sw" style="background:var(--burn)"></i>post-burn / steering</span>
+      <span style="color:var(--faint)">encounter flashes at TCA</span>
+    </div>
+    <div class="pole" id="poleN">N</div><div class="pole" id="poleS">S</div>
+    <div id="dash"></div>
+    <div id="citation">Orbital data: U.S. Space Command, via Space-Track.org</div>
+  </div>
+
+  <div id="transport">
+    <div id="controls">
+      <button class="btn" id="play" title="Play / pause (space)">▶</button>
+      <div>
+        <div id="clock">—</div>
+        <div id="clockSub">—</div>
+      </div>
+    </div>
+    <div id="controls2" style="display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
+      <div id="speeds"></div>
+      <button class="btn" id="follow" title="Keep the camera on the selection (F)">Follow</button>
+      <button class="btn" id="reset" title="Back to the whole Earth (Esc)">Reset view</button>
+      <button class="btn" id="dashBtn" title="Forecast, validation, Pc and avoidance results (D)">Dashboard</button>
+    </div>
+    <canvas id="timeline"></canvas>
+  </div>
+
+  <aside id="panel">
+    <section>
+      <input class="search" id="search" placeholder="Search object name or NORAD ID…" autocomplete="off">
+      <div class="row">
+        <label style="flex:1">Miss ≤ <span class="mono" id="missVal"></span>
+          <input type="range" id="miss" min="0" max="100" value="100"></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="fDebris"> involves debris</label>
+        <label><input type="checkbox" id="fFast"> &gt; 10 km/s</label>
+        <label><input type="checkbox" id="fUpcoming"> after clock</label>
+      </div>
+    </section>
+    <section id="detail">
+      <h2><span id="detailTitle">Encounter</span><button class="btn" id="clear">Clear</button></h2>
+      <div id="detailBody"></div>
+      <canvas id="rangeChart"></canvas>
+      <div id="detailNote"></div>
+      <div id="avoid">
+        <h2><span>Avoidance maneuver · illustrative</span></h2>
+        <div class="row">
+          <label>Maneuver <select id="avMover"></select></label>
+          <label>Target miss <select id="avTarget">
+            <option value="0.5">0.5 km</option><option value="1">1 km</option>
+            <option value="2" selected>2 km</option><option value="5">5 km</option></select></label>
+        </div>
+        <table id="avTable"></table>
+        <div class="row">
+          <label>Burn <select id="avDir"></select></label>
+          <label><select id="avLead"></select> before TCA</label>
+        </div>
+        <div class="row">
+          <label style="flex:1">Δv <input type="range" id="avDv" min="0" max="1000" value="0"></label>
+          <span id="avDvVal">—</span>
+        </div>
+        <div id="avSummary"></div>
+        <canvas id="planeChart"></canvas>
+        <div class="actions">
+          <button class="btn" id="avBurn" title="Play from just before the burn">Watch from burn</button>
+          <button class="btn" id="avClose" title="Close-up of the pair at the new closest approach">Close-up at TCA</button>
+          <label class="row" style="margin:0"><input type="checkbox" id="avShow" checked> Show in 3D</label>
+        </div>
+        <div id="avFoot"></div>
+      </div>
+    </section>
+    <div id="listWrap">
+      <div id="listHead">
+        <span data-sort="t">TCA</span><span data-sort="name">Objects</span>
+        <span data-sort="miss" style="text-align:right">Miss km</span><span data-sort="vrel" style="text-align:right">km/s</span>
+      </div>
+      <div id="list"></div>
+      <div id="listFoot"></div>
+    </div>
+  </aside>
+</div>
+
+<script>/*__THREE__*/</script>
+<script id="satellite-src">/*__SATELLITE__*/</script>
+<script>/*__AVOIDANCE__*/</script>
+<script id="boids-src">/*__BOIDS__*/</script>
+<script>/*__DASH__*/</script>
+<script>/*__DATA__*/</script>
+<script>/*__APP__*/</script>
+</body>
+</html>
