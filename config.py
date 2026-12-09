@@ -88,10 +88,13 @@ MAX_EPOCH_AGE_DAYS = _env_float("MAX_EPOCH_AGE_DAYS", 14.0)
 # Exclude objects SGP4 classes as deep-space (orbital period >= 225 min).
 EXCLUDE_DEEP_SPACE = os.getenv("EXCLUDE_DEEP_SPACE", "1").strip() not in ("0", "false", "False")
 
-# Fastest physically plausible LEO closing speed: two objects in ~7.8 km/s
-# orbits meeting head-on. Sets the coarse screening radius, which must bracket
-# any encounter reachable within one time step (see spatial_index).
-MAX_RELATIVE_SPEED_KM_S = _env_float("MAX_RELATIVE_SPEED_KM_S", 16.0)
+# Screening assumption for the fastest LEO closing speed. Two circular orbits
+# meeting head-on close at ~15.5 km/s, but eccentric objects go faster: the
+# 31 Oct 2026 run found encounters at 16.54 km/s, above the old 16 km/s cap.
+# 19 km/s leaves margin (the database's physical limit is 22 km/s, about twice
+# LEO escape speed). Sets the coarse screening radius, which must bracket any
+# encounter reachable within one time step (see spatial_index): 575 km at 1 min.
+MAX_RELATIVE_SPEED_KM_S = _env_float("MAX_RELATIVE_SPEED_KM_S", 19.0)
 
 # Pairs closing slower than this are co-orbiting, not conjuncting: docked
 # station modules, co-deployed payloads and objects sharing an element set all

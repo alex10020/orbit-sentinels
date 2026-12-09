@@ -94,7 +94,8 @@ def test_time_grid_slice_preserves_absolute_time():
 # --------------------------------------------------------------------------- #
 def test_propagation_shapes_and_physics():
     engine = PropagationEngine([_make_object(1), _make_object(2)])
-    grid = build_time_grid(hours=1, step_minutes=1)
+    # Start at the fixture's epoch (2024-03-19): propagated years ahead, SGP4 drag decays it below 150 km.
+    grid = build_time_grid(start=datetime(2024, 3, 19, 13, 0, tzinfo=timezone.utc), hours=1, step_minutes=1)
     result = engine.propagate(grid)
 
     assert result.positions.shape == (2, 60, 3)

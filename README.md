@@ -172,10 +172,11 @@ The fix is the standard SSA screening-volume approach, in two stages:
 
 1. **Coarse pass.** Query the tree at a radius large enough to bracket any
    encounter reachable within one step: `R = threshold + v_max · dt/2`, which
-   is **485 km** for a 1-minute step and a 16 km/s maximum closing speed. Any
+   is **575 km** for a 1-minute step and a 19 km/s maximum closing speed. Any
    pair that conjuncts during the step must appear in this result, as long as
-   it closes slower than that assumed maximum. A later run found two encounters
-   above 16 km/s, so the assumed maximum will be raised.
+   it closes slower than that assumed maximum. The first runs assumed 16 km/s
+   (485 km); the 31 Oct 2026 run then found two encounters at up to 16.54 km/s,
+   so the default is now 19 km/s, below the database's physical limit of 22 km/s.
 2. **Fine pass.** For each candidate, solve for the closest approach assuming
    linear relative motion across the step. For relative position `Δr` and
    relative velocity `Δv`, the minimising offset is `t* = −(Δr·Δv)/|Δv|²`,
@@ -329,7 +330,7 @@ this gate the top of the table is ISS (ZVEZDA) vs ISS (DESTINY), CSS (TIANHE-1)
 vs CSS (WENTIAN), and similar — reported at 0.000 km miss distance and
 0.000 km/s relative speed, because they are the same physical structure. A
 genuine LEO conjunction between independent objects closes at hundreds of m/s
-to ~16 km/s. On a one-hour full-catalog run this filter alone collapsed 4,731
+to ~16.5 km/s. On a one-hour full-catalog run this filter alone collapsed 4,731
 raw detections into 54 real ones.
 
 **2. Epoch-age gate (`--max-epoch-age`, default 14 days).**
