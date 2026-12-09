@@ -214,6 +214,7 @@
         <div id="stats"></div>
         <div id="check"><span class="dot"></span><span id="checkText">Verifying browser SGP4 against the engine…</span></div>
         <div id="cull"></div>
+        <div id="boidsHud" style="font: 11px var(--mono); color: var(--muted); margin-top: 2px; max-width: 520px"></div>
       </div>
       <div class="card" id="layers"></div>
     </div>
@@ -224,7 +225,7 @@
       <span><i class="sw" style="background:var(--crit)"></i>&lt; 1 km</span>
       <span><i class="sw" style="background:var(--warn)"></i>1–2.5 km</span>
       <span><i class="sw" style="background:var(--watch)"></i>2.5 km +</span>
-      <span><i class="sw" style="background:var(--burn)"></i>post-burn</span>
+      <span><i class="sw" style="background:var(--burn)"></i>post-burn / steering</span>
       <span style="color:var(--faint)">encounter flashes at TCA</span>
     </div>
     <div class="pole" id="poleN">N</div><div class="pole" id="poleS">S</div>
@@ -308,7 +309,7 @@
 <script>/*__THREE__*/</script>
 <script id="satellite-src">/*__SATELLITE__*/</script>
 <script>/*__AVOIDANCE__*/</script>
-<script>/*__BOIDS__*/</script>
+<script id="boids-src">/*__BOIDS__*/</script>
 <script>/*__DASH__*/</script>
 <script>/*__DATA__*/</script>
 <script>/*__APP__*/</script>

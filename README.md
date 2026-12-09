@@ -287,6 +287,17 @@ A database build adds:
 Every build also draws country borders, a 15° graticule with the equator and
 prime meridian highlighted, and the rotation axis with N and S labels.
 
+**Avoidance layer (boids).** The "Avoidance layer" toggle runs the boids model
+of `analysis/boids` live, in its own worker (`web/boids.js`, the same rules as
+the Python version). Near-circular objects become agents on the sphere of
+their 25 km shell, started from their SGP4 state at the clock. Payloads steer
+around predicted close approaches; debris and rocket bodies cannot. Payloads
+that are steering light up, and the header counts close passes and
+manoeuvres since the layer started. It is a behavioural what-if, not flight
+dynamics. One step takes about 100 ms for 24,000 agents, so the layer keeps up
+to about 60× real time; faster, it restarts from SGP4 every 15 simulated
+minutes.
+
 **Camera culling.** The worker runs SGP4 only for objects the camera can see.
 The sky is cut into 288 tiles (15° in right ascension and declination, in the
 inertial frame); each update the page sends the tiles in view, widened by how
@@ -347,9 +358,40 @@ Nothing is hidden in the HTML. Everything comes from files you can open:
 - `logs/sentinel_<run>.log` &mdash; the complete run transcript
 
 The console bundles [three.js](https://threejs.org) r149 and satellite.js 5.0.0
-(both MIT) and Natural Earth 1:110m land outlines via
-[world-atlas](https://github.com/topojson/world-atlas) (public domain) in
-`web/vendor/`.
+(both MIT) and Natural Earth 1:110m land and country outlines via
+[world-atlas](https://github.com/topojson/world-atlas) (public domain, packaged
+under ISC) in `web/vendor/`.
+
+### 2028 forecast and the avoidance layer
+
+`analysis/forecast_2028.py` rebuilds the LEO population month by month from one
+catalog snapshot and extends it to December 2028 with linear and exponential
+trends; close approaches scale with density squared, calibrated on that
+snapshot's engine run (usage in its docstring).
+
+`analysis/boids/run_boids.py` runs the avoidance layer as a batch: every
+near-circular object (24,333 today) as an agent on its 25 km shell, 4 simulated
+hours per scenario, steering off and on, for today and the two 2028
+populations. `web/boids.js` is the same model for the console;
+`node web/boids.test.js` checks that it reproduces the Python run
+(`analysis/boids/fixture_small.json`).
+
+```bash
+python analysis/boids/run_boids.py              # -> analysis/output/boids_20261209/
+node web/boids.test.js
+```
+
+| per day | today | 2028 linear | 2028 exponential |
+|---|---|---|---|
+| close passes < 1 km, steering off → on | 44,562 → 4,278 | 101,772 → 7,800 | 164,322 → 12,498 |
+| manoeuvres | 227,646 | 449,256 | 691,062 |
+| unavoidable passes (one side cannot steer) | 3,036 | 2,844 | 2,712 |
+
+Read the ratios, not the counts. Without steering, the 2D shells give 11.4×
+the engine's 3D rate for the same objects, because flattening a shell merges
+Starlink sub-shells a few km apart that never meet in 3D. Most of the
+unavoidable passes are debris against debris. The steering effort the model
+reports (about 18 m/s per manoeuvre) is kinematic, not a burn plan.
 
 ---
 

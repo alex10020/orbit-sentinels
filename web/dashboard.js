@@ -178,7 +178,8 @@
     const bd = d.boids;
     if (bd && bd.scenarios) {
       const names = Object.keys(bd.scenarios);
-      const lab = (n) => (n === "today" ? "Today" : n.replace("2028_", "2028 ").replace("_", " "));
+      // short labels: the bar chart's label column is 150 px
+      const lab = (n) => ({ today: "Today", "2028_linear": "2028 linear", "2028_exponential": "2028 exp." }[n] || n.replace("_", " "));
       const row = (k, fmt) => names.map((n) => `<td class="r">${fmt(bd.scenarios[n][k])}</td>`).join("");
       tiles.push(`<div class="tile"><h3>Avoidance layer (boids), today vs 2028</h3>
         <div class="sub">${esc(bd.model || "behavioural what-if")}. Payloads steer with separation, alignment and cohesion on their shell; debris never steers. A what-if, not a manoeuvre plan.</div>
@@ -189,8 +190,10 @@
         <table class="mini"><tr><th></th>${names.map((n) => `<th class="r">${esc(lab(n))}</th>`).join("")}</tr>
         <tr><td>Agents</td>${row("agents", (v) => num(v))}</tr>
         <tr><td>Manoeuvres / day</td>${row("manoeuvres_per_day", (v) => num(v, 1))}</tr>
-        <tr><td>Δv / day (m/s)</td>${row("total_dv_m_s_per_day", (v) => num(v, 2))}</tr>
-        <tr><td>Unavoidable passes / day</td>${row("unavoidable_passes_per_day", (v) => num(v, 1))}</tr></table></div>`);
+        <tr><td title="Sum of |steering acceleration| x time: kinematic effort of free sideways steering, not a burn plan">Steering effort / day (m/s)*</td>${row("total_dv_m_s_per_day", (v) => num(v))}</tr>
+        <tr><td>Unavoidable passes / day</td>${row("unavoidable_passes_per_day", (v) => num(v, 1))}</tr></table>
+        ${bd.calibration ? `<div class="sub" style="margin-top:6px"><b style="color:${C.text}">Calibration.</b> Without steering, the 2D shells give ${num(bd.calibration.ratio_boids_to_engine_same_shell, 1)}× the engine's 3D rate of sub-1 km encounters for the same objects (${num(bd.calibration.boids_baseline_close_passes_per_day)} vs ${num(bd.calibration.engine_alerts_lt1km_per_day_same_shell_agents)} a day): flattening a 25 km shell onto one sphere merges sub-shells that never meet in 3D. Read the ratios (steering on vs off, today vs 2028), not the absolute counts.</div>` : ""}
+        <div class="sub" style="margin-top:6px">Close passes under 1 km per day. Unavoidable: at least one side cannot steer. *Kinematic steering effort on a 2D shell, far above what real thrusters deliver; it shows how much steering the rules ask for, not a Δv budget.</div></div>`);
     }
     if (d.validation) {
       const counts = {};

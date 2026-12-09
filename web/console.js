@@ -268,6 +268,9 @@
   objGeo.setAttribute("alive", aliveAttr);
   objGeo.setAttribute("kind", kindAttr);
   objGeo.setAttribute("owner", ownerAttr);
+  const boidAttr = new THREE.BufferAttribute(new Float32Array(N), 1); // 1 = steering now, fades after
+  boidAttr.setUsage(THREE.DynamicDrawUsage);
+  objGeo.setAttribute("boid", boidAttr);
 
   const motionGLSL = `
     vec3 extrapolate(vec3 p, vec3 v, float dt) {
@@ -282,13 +285,13 @@
       size: { value: 2.2 * renderer.getPixelRatio() },
       c0: { value: new THREE.Color(TYPE_COLORS[0]) }, c1: { value: new THREE.Color(TYPE_COLORS[1]) },
       c2: { value: new THREE.Color(TYPE_COLORS[2]) }, c3: { value: new THREE.Color(TYPE_COLORS[3]) },
-      byOwner: { value: 0 },
+      byOwner: { value: 0 }, boidsOn: { value: 0 }, cb: { value: new THREE.Color(COLOR_BURN) },
       o0: { value: new THREE.Color(OWNER_COLORS[0]) }, o1: { value: new THREE.Color(OWNER_COLORS[1]) },
       o2: { value: new THREE.Color(OWNER_COLORS[2]) }, o3: { value: new THREE.Color(OWNER_COLORS[3]) },
     },
     vertexShader: `
-      attribute vec3 vel; attribute float alive; attribute float kind; attribute float owner;
-      uniform float dt, fade, dim, size, byOwner; uniform vec4 show; uniform vec3 c0, c1, c2, c3, o0, o1, o2, o3;
+      attribute vec3 vel; attribute float alive; attribute float kind; attribute float owner; attribute float boid;
+      uniform float dt, fade, dim, size, byOwner, boidsOn; uniform vec4 show; uniform vec3 c0, c1, c2, c3, o0, o1, o2, o3, cb;
       varying vec3 vColor; varying float vAlpha;
       ${motionGLSL}
       void main() {
@@ -296,11 +299,13 @@
         vColor = byOwner > 0.5
           ? (owner < 0.5 ? o0 : owner < 1.5 ? o1 : owner < 2.5 ? o2 : o3)
           : (kind < 0.5 ? c0 : kind < 1.5 ? c1 : kind < 2.5 ? c2 : c3);
+        float steering = boidsOn * boid;
+        vColor = mix(vColor, cb, steering);
         vec4 mv = modelViewMatrix * vec4(extrapolate(position, vel, dt), 1.0);
         gl_Position = projectionMatrix * mv;
         float zoom = clamp(4.0 / -mv.z, 1.0, 2.6);
-        gl_PointSize = alive * on * fade > 0.5 ? size * zoom : 0.0;
-        vAlpha = dim * (kind > 1.5 && kind < 2.5 ? 0.75 : 0.95);
+        gl_PointSize = alive * on * fade > 0.5 ? size * zoom * (1.0 + 1.6 * steering) : 0.0;
+        vAlpha = max(dim * (kind > 1.5 && kind < 2.5 ? 0.75 : 0.95), steering);
       }`,
     fragmentShader: `
       varying vec3 vColor; varying float vAlpha;
@@ -811,6 +816,7 @@
         `</div>`
       : "") +
     `<div class="sep"></div>` +
+    (window.Boids ? `<label title="Payloads steer around predicted close approaches on their altitude shell (what-if, not flight dynamics)"><input type="checkbox" data-layer="boids"><i class="sw" style="background:${COLOR_BURN}"></i>Avoidance layer (boids)</label>` : "") +
     `<label title="Propagate only objects in sky tiles the camera can see"><input type="checkbox" data-layer="cull" checked>Camera culling</label>` +
     `<label><input type="checkbox" data-layer="tiles">Show sky tiles</label>`;
   updateLayerCounts();
@@ -820,6 +826,7 @@
     else if (l === "history") layerState.history = e.target.checked;
     else if (l === "cull") { cull.on = e.target.checked; updateCullHud(); requestState(true); }
     else if (l === "tiles") { cull.tiles = e.target.checked; updateTileLines(); }
+    else if (l === "boids") setBoids(e.target.checked);
     else layerState.show[+l] = e.target.checked ? 1 : 0;
     objMat.uniforms.show.value.fromArray(layerState.show);
     evMat.uniforms.flashes.value = layerState.flashes ? 1 : 0;
@@ -1683,6 +1690,133 @@
   tl.addEventListener("pointerleave", () => (tlHover = null));
 
   // ------------------------------------------------------------------ //
+  // Avoidance layer (web/boids.js, the same model as analysis/boids): a behavioural what-if.
+  // Near-circular objects become agents on the sphere of their 25 km shell, started from
+  // their SGP4 state at the clock; payloads steer around predicted close approaches, debris
+  // and rocket bodies do not. Steering payloads light up. The layer runs on its own clock and
+  // restarts from SGP4 when the main clock jumps (timeline scrub) or runs too far ahead.
+  // ------------------------------------------------------------------ //
+  const BD = window.Boids;
+  const FLOCKS = ["STARLINK", "ONEWEB", "KUIPER", "QIANFAN", "HULIANWANG"]; // as analysis/boids/run_boids.py
+  const BOIDS_WARMUP_S = 120;
+  const boids = { on: false, worker: null, busy: false, ready: false, n: 0, ms: NaN, gen: 0, warmS: 0,
+    simS: 0, passes: 0, episodes: 0, now: 0, restarts: 0 };
+  // The model steps about 100 ms per 10 s for ~24,000 agents, so it runs in a worker of its own.
+  function boidsWorkerMain() {
+    const B = self.Boids;
+    let st = null, ms = 0, gen = 0;
+    self.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "init") {
+        st = B.createState(m.input);
+        ms = m.ms;
+        gen = m.gen;
+        self.postMessage({ type: "ready", n: st.n, ms, gen });
+        return;
+      }
+      const dt = B.DEFAULTS.dt_s, t0 = performance.now();
+      let passes = 0, episodes = 0, steps = 0, now = 0;
+      while (ms + dt * 1000 <= m.target && performance.now() - t0 < 250) {   // reply at least 4 times a second
+        const r = B.step(st, dt);
+        ms += dt * 1000;
+        passes += r.closePasses.length;
+        episodes += r.newManoeuvres;
+        now = r.manoeuvring;
+        steps++;
+      }
+      const active = st.active.slice();
+      self.postMessage({ type: "state", ms, steps, passes, episodes, now, active, gen }, [active.buffer]);
+    };
+  }
+  function boidsInput() {
+    // near-circular objects as agents on their 25 km shell, from SGP4 at the clock (as analysis/boids)
+    const prm = BD.DEFAULTS;
+    const idx = [], pos = [], vel = [], radius = [], shell = [], steer = [], group = [], speed = [];
+    for (let i = 0; i < N; i++) {
+      const peri = OBJ.perigee[i], apo = OBJ.apogee[i];
+      if (!(satrecOf(i).ecco < prm.ecc_max || apo - peri < prm.dq_max_km)) continue;
+      const sv = stateAt(i, clock.ms);
+      if (!sv) continue;
+      const mean = (peri + apo) / 2, k = Math.floor(mean / prm.shell_km), R = RE + (k + 0.5) * prm.shell_km;
+      idx.push(i);
+      pos.push(sv.position.x, sv.position.y, sv.position.z);
+      vel.push(sv.velocity.x, sv.velocity.y, sv.velocity.z);
+      radius.push(R); shell.push(k);
+      speed.push(R * Math.sqrt(MU / (RE + mean) ** 3));        // keeps the object's own period on the shell sphere
+      const pay = OBJ.type[i] === 0;
+      steer.push(pay ? 1 : 0);
+      group.push(pay ? FLOCKS.findIndex((p) => OBJ.name[i].startsWith(p)) : -1);
+    }
+    boids.idx = Int32Array.from(idx);
+    return { pos: Float64Array.from(pos), vel: Float64Array.from(vel), radius: Float64Array.from(radius),
+      shell: Int32Array.from(shell), steer: Uint8Array.from(steer), group: Int32Array.from(group), speed: Float64Array.from(speed) };
+  }
+  function boidsStart() {
+    if (!boids.worker) {
+      const src = $("boids-src").textContent + "\n;(" + boidsWorkerMain.toString() + ")();";
+      boids.worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      boids.worker.onmessage = boidsMessage;
+    }
+    boids.ready = false;
+    boids.busy = true;
+    boids.ms = clock.ms;
+    boids.restarts++;
+    boids.warmS = 0;
+    boidAttr.array.fill(0);
+    boidAttr.needsUpdate = true;
+    boids.worker.postMessage({ type: "init", input: boidsInput(), ms: clock.ms, gen: ++boids.gen });
+  }
+  function boidsMessage(e) {
+    const m = e.data;
+    if (m.gen !== boids.gen) return;   // a reply from before the last restart
+    boids.busy = false;
+    if (!boids.on) return;
+    if (m.type === "ready") { boids.ready = true; boids.n = m.n; boids.ms = m.ms; return; }
+    boids.ms = m.ms;
+    // skip the start-up transient, as analysis/boids does (agents start on top of each other's shell)
+    const warm = boids.warmS >= BOIDS_WARMUP_S;
+    if (warm) {
+      boids.simS += m.steps * BD.DEFAULTS.dt_s;
+      boids.passes += m.passes;
+      boids.episodes += m.episodes;
+    } else boids.warmS += m.steps * BD.DEFAULTS.dt_s;
+    boids.now = m.now;
+    // steering now = 1; fades over two simulated minutes afterwards
+    const A = boidAttr.array, ix = boids.idx, fade = (m.steps * BD.DEFAULTS.dt_s) / 120;
+    for (let a = 0; a < ix.length; a++) A[ix[a]] = m.active[a] ? 1 : Math.max(0, A[ix[a]] - fade);
+    boidAttr.needsUpdate = true;
+  }
+  function boidsTick() {
+    if (!boids.on || boids.busy) return;
+    const lag = clock.ms - boids.ms;
+    // a scrub backwards, or too far behind to catch up: restart from SGP4 at the clock
+    if (!boids.ready || lag < -BD.DEFAULTS.dt_s * 1000 || lag > 900e3) { boidsStart(); return; }
+    if (lag >= BD.DEFAULTS.dt_s * 1000) { boids.busy = true; boids.worker.postMessage({ type: "advance", target: clock.ms }); }
+  }
+  function boidsHud() {
+    const el = $("boidsHud");
+    if (!boids.on) { el.textContent = ""; return; }
+    if (!boids.ready) { el.textContent = "Avoidance layer: starting agents from SGP4…"; return; }
+    if (boids.warmS < BOIDS_WARMUP_S && !boids.simS) { el.textContent = `Avoidance layer: ${fmtNum(boids.n)} agents, warming up (first ${BOIDS_WARMUP_S / 60} simulated minutes not counted)…`; return; }
+    const min = boids.simS / 60;
+    el.textContent = `Avoidance layer: ${fmtNum(boids.n)} agents, ${fmtNum(boids.now)} payloads steering now · in ` +
+      `${min < 120 ? min.toFixed(0) + " min" : (min / 60).toFixed(1) + " h"} simulated: ${fmtNum(boids.passes)} close passes < 1 km, ` +
+      `${fmtNum(boids.episodes)} manoeuvres` + (boids.restarts > 1 ? ` · restarted ${boids.restarts - 1}× to follow the clock` : "");
+    el.title = "Behavioural what-if (analysis/boids): agents move on the sphere of their 25 km shell; payloads steer, debris and rocket bodies do not. " +
+      "Counts restart with the layer. It keeps up to about 60× real time; faster, it restarts from SGP4 every 15 simulated minutes.";
+  }
+  function setBoids(on) {
+    boids.on = on && !!BD && !!$("boids-src");
+    objMat.uniforms.boidsOn.value = boids.on ? 1 : 0;
+    boids.simS = boids.passes = boids.episodes = boids.now = 0;
+    boids.restarts = 0;
+    boids.ready = false;
+    boids.busy = false;
+    boids.gen++;                       // drop replies still in flight
+    if (boids.on) { boidsHud(); setTimeout(boidsTick, 30); } else boidsHud();
+  }
+
+  // ------------------------------------------------------------------ //
   // Dashboard (web/dashboard.js)
   // ------------------------------------------------------------------ //
   const dashEl = $("dash");
@@ -1757,7 +1891,7 @@
   new ResizeObserver(resize).observe(stage);
   new ResizeObserver(() => drawTimelineBase()).observe(tl);
 
-  let lastWall = performance.now(), lastMs = clock.ms, chartTick = 0, upcomingTick = 0;
+  let lastWall = performance.now(), lastMs = clock.ms, chartTick = 0, upcomingTick = 0, boidsHudTick = 0;
   function frame(now) {
     const dWall = Math.min(0.1, (now - lastWall) / 1000);
     lastWall = now;
@@ -1782,6 +1916,8 @@
     evMat.uniforms.win.value = Math.max(45, clock.speed * 1.6);
 
     updateSelection();
+    boidsTick();
+    if (boids.on && now - boidsHudTick > 500) { boidsHud(); boidsHudTick = now; }
 
     // Camera
     if (view.fly) {
