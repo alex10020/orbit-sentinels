@@ -40,3 +40,6 @@ pipeline/data/
 *cdm*.json
 *cdm*.csv
 results_with_cdm.html
+
+# Forecast outputs: regenerate with analysis/forecast_2028.py
+analysis/output/
