@@ -141,10 +141,11 @@ Because a full screen yields ~184,000 encounters and a browser will not enjoy
 all of them at once, the default plots the closest 15,000 (`--limit 0` for
 everything).
 
-The engine itself writes files only. The catalog, the boxscore and the alerts
-are then loaded into a SQLite database by the ingestion pipeline in
+The engine itself writes files only. The catalog, the boxscore, the CDMs and
+the alerts are then loaded into PostgreSQL by the ingestion pipeline in
 [`pipeline/`](pipeline/README.md), which also exports the database for SQL
-Server (SSMS) and as CSV.
+Server (SSMS) and as CSV. The SQLite pipeline of Assessment 1 is still there as
+version 1.
 
 The catalog is cached to `data/latest_catalog.json` and reused for
 `CATALOG_MAX_AGE_HOURS` (default 8), so repeated runs do not re-hit the API.
@@ -557,21 +558,3 @@ at 1 minute to match the specification.
 pipeline database, because the boxscore and CDMs are not basic SSA data and may
 not be redistributed. Never commit any of them. If a credential is ever exposed,
 rotate it at <https://www.space-track.org>.
-
----
-
-## Further optimization
-
-Not yet implemented, in rough order of expected payoff:
-
-1. ~~Parallel time-chunk propagation~~ — **done**, 6.1x on 22 cores. See
-   [Parallel execution](#parallel-execution).
-2. **float32 positions for the tree** — halves memory traffic in the search
-   stage; 5 km resolution does not need float64 for the *screening* pass, only
-   for the exact-distance and refinement passes.
-3. **Conjunction-window interpolation** — replace the per-pair SGP4 calls in
-   refinement with Hermite interpolation over the existing state vectors.
-   A curvature-aware quadratic solve in stage 2 would also let the screening
-   radius shrink.
-4. **Apogee/perigee pre-screening** — two objects whose altitude bands do not
-   overlap can never conjunct, which prunes candidate pairs before the tree.
