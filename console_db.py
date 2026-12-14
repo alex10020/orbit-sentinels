@@ -126,8 +126,109 @@ def shells(alerts: pd.DataFrame, altitudes: list[float], hours: float) -> dict:
         if 0 <= b < nb:
             enc5[b] += 1
             enc1[b] += miss < 1
-    return {"lo_km": edges[:-1], "width_km": SHELL_KM, "objects": obj,
+    # lt1km: the counts behind the rate, so the page can tell a rate that rests on a handful of encounters
+    return {"lo_km": edges[:-1], "width_km": SHELL_KM, "objects": obj, "lt1km": [int(v) for v in enc1],
             "lt1km_per_day": [round(v / days, 2) for v in enc1], "lt5km_per_day": [round(v / days, 2) for v in enc5]}
+
+
+def with_object_columns(alerts: pd.DataFrame, objects: list) -> pd.DataFrame:
+    """Alerts with name_1/2 and type_1/2, which the overview needs for its Starlink split and
+    type pairs. The engine's CSV has them; alerts read from the database do not, so they are
+    filled from the objects the page carries. If any alerted object is missing from that list
+    the frame is returned as it came: the panels then leave themselves out instead of miscounting."""
+    need = [c for c in ("name_1", "name_2", "type_1", "type_2") if c not in alerts]
+    if not need:
+        return alerts
+    name = {o.norad_id: o.name for o in objects}
+    kind = {o.norad_id: o.object_type for o in objects}
+    ids = pd.concat([alerts["norad_1"], alerts["norad_2"]]).astype(int)
+    if not ids.isin(name.keys()).all():
+        return alerts
+    out = alerts.copy()
+    for col in need:
+        out[col] = out["norad_" + col[-1]].astype(int).map(name if col.startswith("name") else kind)
+    return out
+
+
+def overview(alerts: pd.DataFrame, start, hours: float, threshold_km: float) -> dict | None:
+    """This run at a glance, from the full alert table (no database needed): headline counts,
+    miss-distance and closing-speed distributions, encounters per object-type pair and per hour.
+    `start` is the start of the window the engine screened: the hourly bins count from it."""
+    if alerts is None:
+        return None
+    if not len(alerts):
+        # a run that found nothing: the page says so instead of leaving the section out
+        return {"encounters": 0, "threshold_km": float(threshold_km), "hours": float(hours)}
+    days = hours / 24.0
+    miss = alerts["miss_distance_km"].astype(float)
+    out: dict = {
+        "encounters": int(len(alerts)),
+        "lt1km": int((miss < 1).sum()),
+        "lt100m": int((miss < 0.1).sum()),
+        "closest_km": float(miss.min()),
+        "objects_involved": int(pd.concat([alerts["norad_1"], alerts["norad_2"]]).nunique()),
+        "per_day": len(alerts) / days,
+        "threshold_km": float(threshold_km),
+        "hours": float(hours),
+    }
+    # the engine keeps the tightest approach per pair (logger.deduplicate); the page says so only
+    # when this table really has one row per unordered pair
+    a_id, b_id = alerts["norad_1"].astype(int), alerts["norad_2"].astype(int)
+    pair_key = pd.MultiIndex.from_arrays([a_id.where(a_id <= b_id, b_id), b_id.where(a_id <= b_id, a_id)])
+    out["one_row_per_pair"] = bool(not pair_key.has_duplicates)
+    if "name_1" in alerts and "name_2" in alerts:
+        # the pair behind the "closest approach" figure
+        first = alerts.loc[miss.idxmin()]
+        if isinstance(first["name_1"], str) and isinstance(first["name_2"], str):
+            out["closest"] = {"name_1": first["name_1"], "name_2": first["name_2"]}
+    # miss distance: 20 equal bins up to the screening threshold
+    nb = 20
+    width = threshold_km / nb
+    idx = (miss / width).astype(int).clip(0, nb - 1)
+    out["miss_hist"] = {"width_km": width, "counts": [int(v) for v in idx.value_counts().reindex(range(nb), fill_value=0)]}
+    ss = None
+    if "name_1" in alerts and "name_2" in alerts:
+        # Starlink x Starlink apart: one operator arranges and steers both satellites, so those
+        # crossings are not random and they do not follow the even-spread line the other pairs do
+        sl_1 = alerts["name_1"].astype(str).str.startswith("STARLINK")
+        sl_2 = alerts["name_2"].astype(str).str.startswith("STARLINK")
+        ss = sl_1 & sl_2
+        if not ss.any() or ss.all():
+            ss = None
+    if ss is not None:
+        out["miss_hist"]["starlink_pairs"] = [int(v) for v in idx[ss].value_counts().reindex(range(nb), fill_value=0)]
+        # the other pairs again, split by whether one of the two is a Starlink
+        out["miss_hist"]["one_starlink_pairs"] = [int(v) for v in idx[sl_1 ^ sl_2].value_counts().reindex(range(nb), fill_value=0)]
+    if "relative_speed_km_s" in alerts:
+        v = alerts["relative_speed_km_s"].astype(float).dropna()
+        if len(v):
+            top = int(v.max()) + 1
+            out["median_speed_km_s"] = float(v.median())
+            out["max_speed_km_s"] = float(v.max())
+            out["speed_hist"] = {"width_km_s": 1, "counts": [int(c) for c in v.astype(int).clip(0, top - 1).value_counts().reindex(range(top), fill_value=0)]}
+    if "type_1" in alerts and "type_2" in alerts:
+        # the engine's type spellings, folded into the console's four layers; pairs are unordered
+        rank = {"PAYLOAD": 0, "ROCKET BODY": 1, "DEBRIS": 2}
+        name = ["Payload", "Rocket body", "Debris", "Other"]
+        a = alerts["type_1"].map(rank).fillna(3).astype(int)
+        b = alerts["type_2"].map(rank).fillna(3).astype(int)
+        lo, hi = a.where(a <= b, b), b.where(a <= b, a)
+        frame = pd.DataFrame({"lo": lo, "hi": hi, "lt1": miss < 1})
+        pairs = frame.groupby(["lo", "hi"]).agg(n=("lt1", "size"), lt1=("lt1", "sum")).reset_index()
+        out["type_pairs"] = [{"pair": f"{name[r.lo]} × {name[r.hi]}", "debris": bool(r.lo == 2 or r.hi == 2),
+                              "encounters": int(r.n), "lt1km": int(r.lt1)}
+                             for r in pairs.sort_values("n", ascending=False).itertuples()]
+    if "tca" in alerts:
+        # whole hours of the screened window; refinement moves a few TCAs seconds past either end of
+        # it, and those are counted in the first or the last hour
+        n_hours = max(1, int(hours))
+        h = ((alerts["tca"] - pd.Timestamp(start)).dt.total_seconds() // 3600).astype(int).clip(0, n_hours - 1)
+        per_hour = lambda sel: [int(c) for c in h[sel].value_counts().reindex(range(n_hours), fill_value=0)]
+        out["hourly"] = {"all": per_hour(slice(None)), "lt1km": per_hour(miss < 1)}
+        if ss is not None:
+            out["hourly"]["starlink_pairs"] = per_hour(ss)
+            out["hourly"]["lt1km_starlink_pairs"] = per_hour(ss & (miss < 1))
+    return out
 
 
 def forecast(snapshot: str) -> dict | None:

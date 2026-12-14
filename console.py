@@ -82,7 +82,10 @@ def latest_run_summary(log_dir: Path = config.LOG_DIR) -> dict | None:
     if not paths:
         return None
     try:
-        return json.loads(paths[-1].read_text(encoding="utf-8"))
+        summary = json.loads(paths[-1].read_text(encoding="utf-8"))
+        # the engine's summary does not carry its own id; the file name does
+        summary.setdefault("engine_run_id", paths[-1].stem.removeprefix("run_summary_"))
+        return summary
     except (OSError, json.JSONDecodeError) as exc:
         log.warning("Could not read %s: %s", paths[-1].name, exc)
         return None
@@ -426,8 +429,20 @@ def main(argv: list[str] | None = None) -> int:
     if con is not None:
         owner, owners = console_db.owners_payload(con, [owner_code.get(o.norad_id) for o in objects])
     snapshot = (summary or {}).get("snapshot_id") or start.strftime("%Y%m%d")
+    # Rates per day and per hour use the window the engine screened. `hours` above is that window
+    # widened by a few seconds so that every refined TCA stays on the timeline.
+    screened_hours = float((summary or {}).get("window_hours") or hours)
+    # The hourly bins start where the engine's window started. `start` above is moved back to the
+    # whole minute before the first refined TCA, so bins counted from it would not be the screened hours.
+    screened_start = start
+    if (summary or {}).get("window_start_utc"):
+        screened_start = datetime.fromisoformat(summary["window_start_utc"])
+        if screened_start.tzinfo is None:
+            screened_start = screened_start.replace(tzinfo=timezone.utc)
     dash = {
-        "shells": console_db.shells(alerts_full, [(o.perigee_altitude_km + o.apogee_altitude_km) / 2 for o in objects], hours),
+        "shells": console_db.shells(alerts_full, [(o.perigee_altitude_km + o.apogee_altitude_km) / 2 for o in objects], screened_hours),
+        "overview": console_db.overview(console_db.with_object_columns(alerts_full, objects), screened_start, screened_hours,
+                                        (summary or {}).get("threshold_km", config.CONJUNCTION_THRESHOLD_KM)),
         "forecast": console_db.forecast(snapshot),
         "boids": console_db.boids(snapshot),
         "validation": console_db.validation(con, summary["engine_run_id"]) if con is not None else None,
