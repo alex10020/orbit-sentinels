@@ -33,6 +33,9 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 13px/1.4 var(--sans); overflow: hidden; }
   button, input, select { font: inherit; color: inherit; }
+  /* keyboard focus: one visible ring everywhere (mouse clicks do not show it) */
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ev:focus-visible, #avTable tr:focus-visible, #list:focus-visible { outline-offset: -2px; }
   #app { position: fixed; inset: 0; display: grid;
     grid-template-columns: 1fr 380px; grid-template-rows: 1fr auto; }
   #stage { position: relative; grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; }
@@ -41,7 +44,7 @@
 
   /* ---------- header overlay ---------- */
   #hud { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; gap: 10px;
-    align-items: flex-start; pointer-events: none; flex-wrap: wrap; }
+    align-items: flex-start; pointer-events: none; flex-wrap: wrap; z-index: 2; } /* above the pole labels */
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: auto; }
   #title { padding: 10px 14px; }
@@ -50,6 +53,13 @@
   #stats { display: flex; gap: 16px; margin-top: 6px; flex-wrap: wrap; }
   .stat b { display: block; font: 600 14px var(--mono); }
   .stat small { color: var(--muted); font-size: 11px; }
+  /* the culling and boids lines never set the card's width: #cullSizer holds the widest culling text, so the
+     Layers card beside it does not move as the numbers change */
+  #cullSizer { height: 0; overflow: hidden; visibility: hidden; font: 11px var(--mono); white-space: nowrap; }
+  #cull, #boidsHud { width: 0; min-width: 100%; }
+  #boidsHud { font: 11px var(--mono); color: var(--muted); margin-top: 2px; }
+  #boidsHud div + div { padding-left: 1.2em; }
+  #boidsHud .nw { white-space: nowrap; }
   #check { margin-top: 8px; font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
   #check .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
   #check.ok .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
@@ -66,21 +76,42 @@
   #layers label { display: flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; font-size: 12px; }
   #layers input { accent-color: var(--accent); margin: 0; }
   .sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
-  #layers .count { color: var(--faint); font: 11px var(--mono); margin-left: auto; padding-left: 10px; }
-  #legend { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 12px; font-size: 11px;
-    color: var(--muted); padding: 6px 10px; flex-wrap: wrap; }
-  #legend span { display: inline-flex; gap: 5px; align-items: center; }
-  #citation { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--faint); }
-  #hint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); font-size: 11.5px;
-    color: var(--muted); padding: 5px 10px; white-space: nowrap; transition: opacity .6s;
-    pointer-events: none; } /* text only: it overlaps the Layers card and, faded out, still caught its clicks */
+  #layers .count { color: var(--muted); font: 11px var(--mono); margin-left: auto; padding-left: 10px; }
+  #legend { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 4px 12px; font-size: 11px;
+    color: var(--muted); padding: 6px 10px; flex-wrap: wrap; z-index: 2; max-width: calc(100% - 330px); }
+  #legend .lg { display: flex; gap: 4px 12px; flex-wrap: wrap; }
+  #legend.stack { flex-direction: column; width: fit-content; }   /* two rows: the card hugs the longer one */
+  #legend span { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+  #legend .lt { font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; }
+  #legend .sw.dia { border-radius: 0; transform: rotate(45deg) scale(.82); }
+  #citation { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--muted);
+    text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  #hint { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); font-size: 11.5px;
+    color: var(--text); padding: 5px 10px; white-space: nowrap; transition: opacity .6s; z-index: 2;
+    pointer-events: none; } /* text only, low on the globe: at the top it sat half behind the Layers card */
+  #hint kbd { font: 600 10.5px var(--mono); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 4px; color: var(--muted); }
   #tooltip { position: absolute; pointer-events: none; padding: 6px 9px; font-size: 12px; display: none;
     white-space: nowrap; z-index: 5; }
   #tooltip .t { color: var(--muted); font: 11px var(--mono); }
+  /* chart and timeline tooltip: fixed, so it can sit over the side panel and the transport bar */
+  #tip { position: fixed; pointer-events: none; padding: 6px 9px; font-size: 12px; display: none; white-space: nowrap;
+    z-index: 40; background: var(--panel-solid); border-color: var(--line-strong); }
+  #tip .t { color: var(--muted); font: 11px var(--mono); }
+  #tip b { font-family: var(--mono); }
+  #tip i.sw { margin-right: 5px; }
+  #tip i.sw.dia { border-radius: 0; transform: rotate(45deg) scale(.82); }
+  #tip .t i.sw { width: 7px; height: 7px; }
   .tag { position: absolute; pointer-events: none; font: 600 11px var(--mono); padding: 2px 6px;
     border-radius: 5px; background: rgba(4, 6, 11, .75); white-space: nowrap; transform: translate(10px, -50%); }
   #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
     font-size: 13px; background: var(--bg); z-index: 20; transition: opacity .5s; }
+  #loading .box { display: grid; justify-items: center; gap: 14px; }
+  #loading .ring { width: 54px; height: 54px; border-radius: 50%; border: 2px solid var(--line-strong);
+    border-top-color: var(--accent); animation: spin 1.1s linear infinite; }
+  #loading h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .02em; color: var(--text); }
+  #loading h1 span { color: var(--accent); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #loading .ring { animation: none; } }
 
   /* ---------- side panel ---------- */
   #panel { grid-column: 2; grid-row: 1 / span 2; background: var(--panel-solid); border-left: 1px solid var(--line);
@@ -101,6 +132,9 @@
     cursor: pointer; font-size: 12px; }
   .btn:hover { border-color: var(--accent); }
   .btn.on { background: #123049; border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn:disabled:hover { border-color: var(--line-strong); }
+  #panel, #detail, #list { scrollbar-width: thin; scrollbar-color: rgba(120, 160, 210, .32) transparent; }
 
   #detail { display: none; }
   #detail.show { display: block; }
@@ -108,55 +142,117 @@
   .obj { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
   .obj .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .obj .sub { color: var(--muted); font: 11px var(--mono); }
+  .obj .hlp { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }   /* has a hover note */
+  /* the cards carry one more line (the labelled orbit range and the period apart): the gaps below them give those
+     13 px back, so the encounter details still end on the last row of the planner's table */
+  #detailBody .kv { margin-top: 8px; }
+  #rangeFig { margin-top: 7px; }
+  #detail #detailNote { margin-top: 4px; }
+  #detail #avoid { margin-top: 8px; }
   .obj.a { border-left: 3px solid var(--obj-a); }
   .obj.b { border-left: 3px solid var(--obj-b); }
   .kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
   .kv div small { display: block; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .kv div small.asis { text-transform: none; }   /* "Pc (σ = 1 km)": upper case would turn σ into Σ and km into KM */
   .kv div b { font: 600 14px var(--mono); }
-  #rangeChart { width: 100%; height: 130px; display: block; margin-top: 10px; }
+  /* the details scroll. They take the height the whole planner needs (--detail-cap, set by the script) when the
+     panel has it; the list below takes the rest and always keeps one row, its header and its footer */
+  #panel #detail { flex: 0 1 auto; min-height: 0; max-height: var(--detail-cap, none); overflow-y: auto; padding-top: 0; position: relative; }
+  #panel #detail.more::after { content: ""; display: block; position: sticky; bottom: -12px; z-index: 2; height: 26px;
+    margin: -26px -14px 0; pointer-events: none; background: linear-gradient(to bottom, rgba(10, 16, 28, 0), var(--panel-solid) 85%); }
+  #panel #detailHead { position: sticky; top: 0; z-index: 3; background: var(--panel-solid); margin: 0 -14px 10px;
+    padding: 7px 14px 6px; border-bottom: 1px solid var(--line); gap: 8px; }
+  #detailJump { display: flex; gap: 3px; margin-left: auto; }
+  #detailJump .btn { padding: 2px 8px; font-size: 11px; }
+  #detailBody, #avoid { scroll-margin-top: 50px; }
+  figure.chart { margin: 10px 0 0; }
+  .ctitle { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--muted);
+    font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .ctitle .u { text-transform: none; letter-spacing: 0; font: 10.5px var(--mono); white-space: nowrap; }
+  #rangeChart { width: 100%; height: 150px; display: block; margin-top: 4px; cursor: crosshair; touch-action: pan-y; }
+  .clegend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 3px; font-size: 11px; color: var(--muted); }
+  .clegend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .clegend span span { display: inline; white-space: normal; }
+  .clegend b { font: 600 11px var(--mono); color: var(--text); white-space: nowrap; }
+  .clegend i { flex: none; display: inline-block; }
+  .clegend i.ln { width: 16px; border-top: 2px solid var(--c); }
+  .clegend i.ln.dash { border-top-style: dashed; }
+  .clegend i.ln.dot { border-top-style: dotted; }
+  .clegend i.pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .clegend i.dia { width: 7px; height: 7px; background: var(--c); transform: rotate(45deg); }
+  .clegend i.dia.open { width: 8px; height: 8px; background: none; border: 1.5px solid var(--c); }
+  .clegend i.ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--c); }
   #detailNote { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  #detailNote b { color: var(--text); white-space: nowrap; }
   #liveRange { font: 600 12px var(--mono); }
-  #detail { max-height: 64vh; overflow-y: auto; }
 
   /* ---------- avoidance planner ---------- */
   #avoid { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   #avoid h2 { margin-bottom: 6px; }
   #avoid .row label { color: var(--text); }
   #avoid select { max-width: 150px; }
-  #avTable { width: 100%; border-collapse: collapse; margin-top: 8px; font: 11.5px var(--mono); }
-  #avTable th { color: var(--faint); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em;
-    text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
-  #avTable td { padding: 4px; border-bottom: 1px solid rgba(120,160,210,.06); }
+  #avoid .row.one { flex-wrap: nowrap; }                 /* object and target stay on one line, the name shortens */
+  #avoid .row.one label { white-space: nowrap; min-width: 0; }
+  #avoid .row.one label:first-child { flex: 1; }
+  #avMover { flex: 1; min-width: 0; max-width: none; text-overflow: ellipsis; }
+  #avTable { width: 100%; border-collapse: collapse; margin-top: 8px; font: 11px var(--mono); }
+  #avTable th { color: var(--muted); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .04em;
+    text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #avTable th .lc { text-transform: none; }   /* Δv, not ΔV */
+  #avTable td { padding: 4px; border-bottom: 1px solid rgba(120,160,210,.06); white-space: nowrap; }
+  #avTable td.wrap { white-space: normal; }
+  #avTable td .dim { color: var(--muted); }
+  #avTable td .frac { font: 12.5px/1 var(--sans); }   /* ½ in the mono font reads as % at this size */
   #avTable td.r, #avTable th.r { text-align: right; }
   #avTable tr.pick { cursor: pointer; }
   #avTable tr.pick:hover td { background: rgba(92, 255, 176, .06); }
   #avTable tr.on td { background: rgba(92, 255, 176, .13); }
+  #avTable tr.on td:first-child { box-shadow: inset 2px 0 0 var(--burn); }   /* the chosen plan: bar as well as tint */
   #avDvVal { font: 600 12px var(--mono); min-width: 64px; text-align: right; }
   #avSummary { margin-top: 8px; font-size: 12px; line-height: 1.5; }
-  #avSummary b { font-family: var(--mono); }
+  #avSummary b { font-family: var(--mono); white-space: nowrap; }
+  #avSummary .dim { color: var(--muted); }
   #avSummary .ok { color: var(--ok); }
   #avSummary .warn { color: var(--warn); }
-  #planeChart { width: 100%; height: 190px; display: block; margin-top: 8px; }
-  #avFoot { color: var(--faint); font-size: 11px; margin-top: 6px; }
+  #planeFig { display: grid; grid-template-columns: 154px 1fr; gap: 12px; align-items: start;
+    padding-top: 8px; border-top: 1px solid var(--line); }
+  #planeChart { width: 154px; height: 154px; display: block; }
+  #planeLegend { min-width: 0; font-size: 11px; color: var(--muted); }
+  #planeLegend .clegend { flex-direction: column; gap: 4px; margin-top: 5px; }
+  #planeLegend .clegend span { white-space: normal; align-items: baseline; }
+  #planeLegend .clegend i { position: relative; top: 1px; }
+  #planeLegend .clegend i.ln { top: -3px; }
+  #planeLegend p { margin: 6px 0 0; line-height: 1.4; }
+  #planeLegend p.v { margin-top: 2px; }
+  #avFoot { color: var(--muted); font-size: 11px; margin-top: 6px; }
   #avoid .actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 
-  #listWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  #listHead, .ev { display: grid; grid-template-columns: 58px 1fr 62px 52px; gap: 8px; align-items: center; }
-  #listHead { padding: 6px 14px; color: var(--faint); font-size: 10.5px; text-transform: uppercase;
-    letter-spacing: .06em; border-bottom: 1px solid var(--line); }
-  #listHead span { cursor: pointer; user-select: none; }
-  #listHead span.sorted { color: var(--accent); }
+  /* the list fills what the details leave, and never has less than its header, one row and its footer */
+  #listWrap { flex: 1 0 119px; min-height: 0; display: flex; flex-direction: column; }
+  #listHead, .ev { display: grid; grid-template-columns: 58px 1fr 66px 52px; gap: 8px; align-items: center; }
+  #listHead { padding: 6px 14px; color: var(--muted); font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: .05em; border-bottom: 1px solid var(--line); }
+  #listHead button { all: unset; cursor: pointer; user-select: none; white-space: nowrap; border-radius: 3px; }
+  #listHead button.r { text-align: right; }
+  #listHead button:hover { color: var(--text); }
+  #listHead button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #listHead button.sorted { color: var(--accent); }
+  #listHead button.sorted::after { content: " ▲"; font-size: 8px; }       /* direction, not colour alone */
+  #listHead button.sorted.desc::after { content: " ▼"; }
   #list { flex: 1; overflow-y: auto; min-height: 0; }
   .ev { padding: 6px 14px; border-bottom: 1px solid rgba(120,160,210,.06); cursor: pointer; }
   .ev:hover { background: rgba(92, 200, 255, .06); }
-  .ev.sel { background: rgba(92, 200, 255, .13); }
+  .ev.sel { background: rgba(92, 200, 255, .13); box-shadow: inset 2px 0 0 var(--accent); }
+  .ev.kb { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+  #list:focus-visible .ev.kb { outline: 2px solid var(--accent); outline-offset: -2px; }
   .ev .names { min-width: 0; font-size: 12px; }
   .ev .names div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ev .names div + div { color: var(--muted); }
   .ev .t { font: 11px var(--mono); color: var(--muted); }
   .ev .m { font: 600 12px var(--mono); text-align: right; }
   .ev .v { font: 11px var(--mono); color: var(--muted); text-align: right; }
-  #listFoot { padding: 6px 14px; color: var(--faint); font-size: 11px; border-top: 1px solid var(--line); }
+  #listFoot { padding: 5px 14px 6px; color: var(--muted); font-size: 11px; line-height: 1.35; border-top: 1px solid var(--line); }
+  #listFoot div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ---------- transport / timeline ---------- */
   #transport { grid-column: 1; grid-row: 2; background: var(--panel-solid); border-top: 1px solid var(--line);
@@ -165,9 +261,10 @@
   #play { width: 34px; height: 30px; font-size: 14px; display: grid; place-items: center; }
   #clock { font: 600 14px var(--mono); }
   #clockSub { font: 11px var(--mono); color: var(--muted); }
-  #speeds { display: flex; gap: 3px; }
-  #speeds .btn { padding: 3px 7px; font: 11px var(--mono); }
-  #timeline { grid-column: 1 / span 2; width: 100%; height: 54px; display: block; cursor: ew-resize; }
+  #speeds { display: flex; gap: 3px; flex-wrap: wrap; }
+  #speeds .btn { padding: 3px 7px; font: 11px var(--mono); white-space: nowrap; }
+  #timeline { grid-column: 1 / span 2; width: 100%; height: 64px; display: block; cursor: ew-resize; touch-action: pan-y;
+    border-radius: 3px; }
 
   /* ---------- orientation, culling, owners ---------- */
   .pole { position: absolute; pointer-events: none; font: 700 12px var(--mono); color: var(--text);
@@ -182,49 +279,148 @@
   #layers .hint { color: var(--faint); font-size: 10.5px; white-space: normal; max-width: 210px; }
 
   /* ---------- dashboard ---------- */
-  #dash { position: absolute; inset: 0; z-index: 15; background: rgba(4, 6, 11, .95); overflow-y: auto;
-    padding: 16px 18px 24px; display: none; }
+  /* Sections (forecast, this run, data checks) on a 12-track grid; web/dashboard.js gives each tile its span. */
+  /* Opaque: nothing of the globe or of the page behind shows through the text, the sticky header or the source line. */
+  #dash { position: absolute; inset: 0; z-index: 15; background: var(--bg); overflow-y: auto;
+    scrollbar-gutter: stable; padding: 0 18px; display: none; }
   #dash.show { display: block; }
-  #dash .dhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 13px; }
-  #dash .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
-  #dash .tile { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
-  #dash .tile.wide { grid-column: 1 / -1; }
-  #dash h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  #dash:focus, #dash .sec:focus { outline: none; }
+  #dash :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #dash .dhead { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    margin: 0 -18px; padding: 10px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  #dash .dhead h2 { margin: 0 auto 0 0; font-size: 13px; font-weight: 400; }
+  #dash .dhead nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  #dash .dhead.narrow nav { order: 3; flex-basis: 100%; }
+  #dash .dhead nav .btn { padding: 3px 9px; font-size: 11.5px; color: var(--muted); }
+  #dash .dhead nav .btn:hover, #dash .dhead nav .btn:focus-visible { color: var(--text); }
+  #dash .sec { margin-top: 16px; }
+  #dash .sech { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 0 8px; font: 600 11px var(--sans);
+    color: var(--text); text-transform: uppercase; letter-spacing: .08em; }
+  #dash .sech small { font: 11.5px var(--sans); color: var(--muted); text-transform: none; letter-spacing: 0; }
+  #dash .sech::after { content: ""; flex: 1 1 40px; align-self: center; height: 1px; background: var(--line); }
+  #dash .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
+  #dash .tile { background: var(--panel-solid); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 14px; min-width: 0; }
+  #dash .tile.lead { border-color: var(--line-strong); }
+  #dash h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+  #dash .tile.lead h4 { font-size: 14px; }
   #dash .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  #dash p { margin: 8px 0 0; }
+  #dash .take { font-size: 12px; color: var(--text); }                      /* what to take from the chart */
+  #dash .note { font-size: 11.5px; color: var(--muted); margin-top: 5px; }  /* how it was made, caveats */
+  #dash .note b { color: var(--text); }
+  #dash .dct { font-size: 12px; color: var(--muted); margin: 10px 0 6px; }   /* chart or table title inside a tile */
+  #dash .dct.first { margin-top: 0; }
+  #dash .dct b { color: var(--text); font-weight: 600; }
+  #dash .split.two { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 8px 32px; align-items: stretch; }
+  /* the left half takes the height of the right: its text at the top, its closing note on the last line, the figures between */
+  #dash .split.two > div:first-child { display: flex; flex-direction: column; }
+  #dash .split.two > div:first-child > .kpis { margin-top: auto; margin-bottom: auto; }
   #dash svg { display: block; max-width: 100%; height: auto; }
+  #dash .chart { border-radius: 6px; }
+  #dash .hit:hover { fill: rgba(219, 230, 245, .09); }
+  #dash .hit.kb { fill: rgba(92, 200, 255, .16); stroke: var(--accent); stroke-width: 1; }   /* the column the arrow keys are on */
+  #dash .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--text); margin: 0 0 8px; }
+  #dash .legend span, #dash .fxmodels span, #dash .mk { display: inline-flex; align-items: center; gap: 6px; }
+  #dash .legend svg, #dash .fxmodels svg, #dash .mk svg, #dash .dtip svg { flex: none; }
   #dash table.mini { border-collapse: collapse; width: 100%; font: 11.5px var(--mono); margin-top: 8px; }
-  #dash table.mini th { color: var(--faint); font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em;
-    text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  #dash table.mini:not(.fit):not(.bars) { max-width: 760px; }
+  #dash table.mini th { color: var(--muted); font: 600 10.5px var(--sans); text-transform: uppercase; letter-spacing: .05em;
+    text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: bottom; }
+  #dash table.mini th.asis { text-transform: none; letter-spacing: 0; }   /* σ must not become Σ */
   #dash table.mini td { padding: 4px 6px; border-bottom: 1px solid rgba(120,160,210,.06); }
+  #dash table.mini tbody tr:hover td { background: rgba(120, 160, 210, .06); }
+  #dash table.mini tr.total td { color: #fff; font-weight: 600; border-top: 1px solid var(--line); }
+  #dash table.mini.fit th, #dash table.mini.fit td { white-space: nowrap; padding-right: 22px; }
+  #dash table.mini.fit .words { width: 100%; white-space: normal; padding-right: 6px; font-family: var(--sans); color: var(--muted); }
+  /* the bar takes the room the names and figures leave */
+  #dash table.mini.bars .barcol { width: 100%; padding-left: 4px; }
+  #dash table.mini.bars td, #dash table.mini.bars th { white-space: nowrap; }
+  #dash table.mini.bars:not(.stack) .r { padding-left: 26px; }
+  /* narrow tile: the bar sits on its own line under the row's figures */
+  #dash table.mini.stack tbody tr:not(.barrow) td { border-bottom: 0; padding-bottom: 1px; }
+  #dash table.mini.stack tr.barrow td { padding-top: 0; padding-bottom: 6px; }
+  #dash table.mini.stack tbody tr:hover td { background: none; }
+  #dash .bar { height: 12px; }
+  #dash .bar i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
+  #dash table.mini.tight th, #dash table.mini.tight td { padding-left: 4px; padding-right: 4px; }
+  #dash table.mini.tight td { white-space: nowrap; }
+  #dash .dtag { font: 600 10px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--accent);
+    border: 1px solid rgba(92, 200, 255, .4); border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; }
+  #dash .nb { white-space: nowrap; }
+  #dash abbr { text-decoration: none; cursor: help; }
+  #dash .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #dash .r { text-align: right !important; }
-  #dash .chip { display: inline-block; font: 600 10.5px var(--mono); border: 1px solid; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
-  #dash .chk { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(120,160,210,.06);
+  #dash .chip { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--mono); border: 1px solid; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  #dash .chk { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 2px 10px; padding: 6px 0; border-bottom: 1px solid rgba(120,160,210,.06);
     font-size: 12px; align-items: start; }
-  #dash .stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  #dash .big { font: 600 22px var(--mono); display: block; }
+  #dash .chk .chip { justify-self: start; }
+  #dash .chk .det { grid-column: 2; color: var(--muted); font-size: 11.5px; }
+  #dash .chks.cols .chk { grid-template-columns: 62px minmax(0, 5fr) minmax(0, 6fr); }
+  #dash .chks.cols .chk .det { grid-column: 3; }
+  #dash .chk:hover { background: rgba(120, 160, 210, .06); }
+  #dash .big { font: 600 22px var(--mono); display: block; white-space: nowrap; }
+  #dash .tile.lead .big { font-size: 26px; }
+  #dash .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 20px; margin-top: 6px; }   /* the run strip sets its own columns */
+  #dash .kpis.three { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 12px; }
+  #dash .kpis.three .big { font-size: 18px; }
+  #dash .kpi { min-width: 0; border-left: 2px solid var(--line-strong); padding-left: 10px; }
+  #dash .kpi > span { display: block; font-size: 11.5px; color: var(--text); margin-top: 1px; }
+  #dash .kpi small { display: block; }
   #dash small { color: var(--muted); font-size: 11px; }
   #dash code { font-family: var(--mono); }
+  #dash .tools { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 11.5px; }
+  #dash .tools .lab { color: var(--muted); }
+  #dash .seg { display: flex; gap: 3px; flex-wrap: wrap; }
+  #dash .seg .btn { padding: 3px 9px; font-size: 11.5px; }
   #dash .fxbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 4px 0 8px; font-size: 12px; }
-  #dash .fxbar .seg { display: flex; gap: 3px; }
-  #dash .fxbar .btn { padding: 3px 9px; font-size: 11.5px; }
   #dash .fxbar select { background: #101a2c; color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px;
     padding: 3px 6px; font: 11.5px var(--sans); }
   #dash .fxbar label, #dash .fxmodels label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
-  #dash .fxmodels { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; margin-bottom: 4px; }
-  #dash .fxplot { position: relative; }
-  #dash .fxtip { position: absolute; pointer-events: none; display: none; background: var(--panel-solid);
-    border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; font: 11px var(--mono); white-space: nowrap; z-index: 2; }
-  #dash .fxtip div { display: flex; align-items: center; gap: 6px; }
+  #dash .fxmodels { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; margin-bottom: 6px; }
   #dash tr.off td { color: var(--faint); }
+  #dash tr.off svg { opacity: .45; }
+  #dash .dtip { position: fixed; pointer-events: none; display: none; background: #101a2c; color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 9px; font: 11px var(--mono); white-space: nowrap; z-index: 30;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+  #dash .dtip div { display: flex; align-items: center; gap: 6px; }
+  #dash .dtip .th { color: var(--muted); margin-bottom: 2px; }
+  #dash .dfoot { position: sticky; bottom: 0; z-index: 2; margin: 16px -18px 0; padding: 7px 18px; font-size: 11px; color: var(--muted);
+    background: var(--bg); border-top: 1px solid var(--line); }
 
   @media (max-width: 860px) {
-    #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto 1fr; }
-    #panel { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
+    #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto auto; }
+    /* the page scrolls here: every part of the panel takes its own height, the list scrolls inside 70vh */
+    #panel { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); display: block; min-height: auto; }
     #transport { grid-row: 2; }
-    #layers, #legend, #hint { display: none; }
-    #detail { max-height: none; overflow: visible; }
+    #hint { display: none; }
+    #legend { max-width: calc(100% - 28px); bottom: 30px; }   /* the source line stays on its own row below */
+    #panel #detail { overflow: visible; max-height: none; }
+    #panel #detail.more::after { display: none; }
+    #panel #detailHead { position: static; padding-top: 12px; }
+    #detailJump { display: none; }
+    #listWrap { display: block; }
+    #list { max-height: 70vh; }
+    #planeFig { grid-template-columns: 154px minmax(0, 320px); }
     html, body { overflow: auto; }
     #app { position: static; min-height: 100vh; }
+  }
+  @media (max-width: 620px) {
+    #transport { grid-template-columns: 1fr; }
+    #timeline { grid-column: 1; }
+    #transport #controls2 { justify-content: flex-start !important; }
+  }
+  /* short screens (a 720 px laptop): the planner's rows sit closer, so that with the list at one row the planner
+     shows down to the encounter-plane chart and its take-away */
+  @media (max-height: 800px) and (min-width: 861px) {
+    #avoid h2 { margin-bottom: 2px; }
+    #avoid .row { margin-top: 5px; }
+    #avTable { margin-top: 5px; }
+    #avTable td { padding: 2px 4px; }
+    #avSummary { margin-top: 5px; line-height: 1.4; }
+    #avoid figure.chart { margin-top: 6px; padding-top: 6px; }
+    #planeLegend p { margin-top: 4px; line-height: 1.35; }
+    #avoid .actions { margin-top: 6px; }
+    #avFoot { margin-top: 4px; }
   }
 </style>
 </head>
@@ -232,27 +428,23 @@
 <div id="app">
   <div id="stage">
     <div id="countryNames"></div>
-    <div id="loading">Initialising propagator…</div>
+    <div id="loading" role="status"><div class="box"><div class="ring"></div><h1>Orbital <span>Sentinel</span> Console</h1>
+      <div id="loadingText">Initialising propagator…</div></div></div>
     <div id="hud">
       <div class="card" id="title">
         <h1>Orbital <span>Sentinel</span> Console</h1>
         <div id="stats"></div>
         <div id="check"><span class="dot"></span><span id="checkText">Verifying browser SGP4 against the engine…</span></div>
+        <div id="cullSizer" aria-hidden="true"></div>
         <div id="cull"></div>
-        <div id="boidsHud" style="font: 11px var(--mono); color: var(--muted); margin-top: 2px; max-width: 520px"></div>
+        <div id="boidsHud" aria-live="off"></div>
       </div>
-      <div class="card" id="layers"></div>
+      <div class="card" id="layers" role="group" aria-label="Layers"></div>
     </div>
-    <div class="card" id="hint">Drag to rotate · scroll to zoom · click an object or encounter</div>
-    <div class="card" id="tooltip"></div>
+    <div class="card" id="hint">Drag to rotate · scroll to zoom · click an object or an encounter · <kbd>Space</kbd> play or pause · <kbd>D</kbd> dashboard</div>
+    <div class="card" id="tooltip" role="tooltip"></div>
     <div id="tags"></div>
-    <div class="card" id="legend">
-      <span><i class="sw" style="background:var(--crit)"></i>&lt; 1 km</span>
-      <span><i class="sw" style="background:var(--warn)"></i>1–2.5 km</span>
-      <span><i class="sw" style="background:var(--watch)"></i>2.5 km +</span>
-      <span><i class="sw" style="background:var(--burn)"></i>post-burn / steering</span>
-      <span style="color:var(--faint)">encounter flashes at TCA</span>
-    </div>
+    <div class="card" id="legend" role="group" aria-label="Legend"></div>
     <div class="pole" id="poleN">N</div><div class="pole" id="poleS">S</div>
     <div id="dash"></div>
     <div id="citation">Orbital data: U.S. Space Command, via Space-Track.org</div>
@@ -260,27 +452,28 @@
 
   <div id="transport">
     <div id="controls">
-      <button class="btn" id="play" title="Play / pause (space)">▶</button>
+      <button class="btn" id="play" title="Play / pause (space)" aria-label="Play">▶</button>
       <div>
         <div id="clock">—</div>
         <div id="clockSub">—</div>
       </div>
     </div>
     <div id="controls2" style="display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
-      <div id="speeds"></div>
-      <button class="btn" id="follow" title="Keep the camera on the selection (F)">Follow</button>
+      <div id="speeds" role="group" aria-label="Playback speed"></div>
+      <button class="btn" id="follow" title="Keep the camera on the selection (F)" aria-pressed="false">Follow</button>
       <button class="btn" id="reset" title="Back to the whole Earth (Esc)">Reset view</button>
-      <button class="btn" id="dashBtn" title="Forecast, validation, Pc and avoidance results (D)">Dashboard</button>
+      <button class="btn" id="dashBtn" title="Forecast, validation, Pc and avoidance results (D)" aria-pressed="false">Dashboard</button>
     </div>
-    <canvas id="timeline"></canvas>
+    <canvas id="timeline" tabindex="0" role="slider" aria-label="Forecast timeline: encounters over time. Left and right arrows move the clock one minute, with Shift ten minutes."></canvas>
   </div>
 
   <aside id="panel">
     <section>
-      <input class="search" id="search" placeholder="Search object name or NORAD ID…" autocomplete="off">
+      <input class="search" id="search" type="search" placeholder="Search object name or NORAD ID…" autocomplete="off"
+        aria-label="Search the encounters by object name or NORAD ID; Enter selects the object">
       <div class="row">
         <label style="flex:1">Miss ≤ <span class="mono" id="missVal"></span>
-          <input type="range" id="miss" min="0" max="100" value="100"></label>
+          <input type="range" id="miss" min="0" max="100" value="100" aria-label="Largest miss distance listed"></label>
       </div>
       <div class="row">
         <label><input type="checkbox" id="fDebris"> involves debris</label>
@@ -288,30 +481,43 @@
         <label><input type="checkbox" id="fUpcoming"> after clock</label>
       </div>
     </section>
-    <section id="detail">
-      <h2><span id="detailTitle">Encounter</span><button class="btn" id="clear">Clear</button></h2>
+    <section id="detail" aria-label="Selected encounter or object">
+      <h2 id="detailHead"><span id="detailTitle">Encounter</span>
+        <span id="detailJump" role="group" aria-label="Jump to">
+          <button class="btn on" data-jump="detailBody" title="Encounter facts and the range chart">Details</button>
+          <button class="btn" data-jump="avoid" title="Avoidance manoeuvre planner">Planner</button>
+        </span>
+        <button class="btn" id="clear" title="Clear the selection (Esc)">Clear</button></h2>
       <div id="detailBody"></div>
-      <canvas id="rangeChart"></canvas>
+      <figure class="chart" id="rangeFig">
+        <figcaption class="ctitle"><span>Distance between the two objects</span><span class="u">log scale</span></figcaption>
+        <canvas id="rangeChart" role="img" aria-label="Distance between the two objects around closest approach"></canvas>
+        <div class="clegend" id="rangeLegend"></div>
+      </figure>
       <div id="detailNote"></div>
       <div id="avoid">
-        <h2><span>Avoidance maneuver · illustrative</span></h2>
-        <div class="row">
-          <label>Maneuver <select id="avMover"></select></label>
+        <h2><span>Avoidance manoeuvre · illustrative</span></h2>
+        <div class="row one">
+          <label>Manoeuvre <select id="avMover" aria-label="Object that manoeuvres"></select></label>
           <label>Target miss <select id="avTarget">
             <option value="0.5">0.5 km</option><option value="1">1 km</option>
             <option value="2" selected>2 km</option><option value="5">5 km</option></select></label>
         </div>
-        <table id="avTable"></table>
+        <table id="avTable" aria-label="Cheapest burn for each lead time"></table>
         <div class="row">
-          <label>Burn <select id="avDir"></select></label>
-          <label><select id="avLead"></select> before TCA</label>
+          <label>Burn <select id="avDir" aria-label="Burn direction"></select></label>
+          <label><select id="avLead" aria-label="Burn lead time before closest approach"></select> before TCA</label>
         </div>
         <div class="row">
-          <label style="flex:1">Δv <input type="range" id="avDv" min="0" max="1000" value="0"></label>
+          <label style="flex:1">Δv <input type="range" id="avDv" min="0" max="1000" value="0"
+            aria-label="Burn size (delta-v), logarithmic from 0.1 mm/s to 2 m/s"></label>
           <span id="avDvVal">—</span>
         </div>
-        <div id="avSummary"></div>
-        <canvas id="planeChart"></canvas>
+        <div id="avSummary" aria-live="polite"></div>
+        <figure class="chart" id="planeFig">
+          <canvas id="planeChart" role="img" aria-label="Encounter plane at closest approach"></canvas>
+          <figcaption id="planeLegend"></figcaption>
+        </figure>
         <div class="actions">
           <button class="btn" id="avBurn" title="Play from just before the burn">Watch from burn</button>
           <button class="btn" id="avClose" title="Close-up of the pair at the new closest approach">Close-up at TCA</button>
@@ -321,15 +527,16 @@
       </div>
     </section>
     <div id="listWrap">
-      <div id="listHead">
-        <span data-sort="t">TCA</span><span data-sort="name">Objects</span>
-        <span data-sort="miss" style="text-align:right">Miss km</span><span data-sort="vrel" style="text-align:right">km/s</span>
+      <div id="listHead" role="group" aria-label="Sort the encounter list">
+        <button data-sort="t" title="Sort by time of closest approach (UTC)">TCA</button><button data-sort="name" title="Sort by object name">Objects</button>
+        <button data-sort="miss" class="r" title="Sort by miss distance, km">Miss km</button><button data-sort="vrel" class="r" title="Sort by relative speed, km/s">km/s</button>
       </div>
-      <div id="list"></div>
+      <div id="list" tabindex="0" role="listbox" aria-label="Encounters. Up and down arrows move, Enter selects."></div>
       <div id="listFoot"></div>
     </div>
   </aside>
 </div>
+<div class="card" id="tip" role="tooltip"></div>
 
 <script>/*__THREE__*/</script>
 <script id="satellite-src">/*__SATELLITE__*/</script>

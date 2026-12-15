@@ -11,3 +11,6 @@ tqdm>=4.66.0
 
 # 3D visualization (visualize.py)
 plotly>=5.18.0
+
+# 2028 forecast charts (analysis/forecast_2028.py)
+matplotlib>=3.8

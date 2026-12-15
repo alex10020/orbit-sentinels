@@ -12,6 +12,7 @@ Loads the project's sources into a SQLite database that follows the data diction
 | `export.py` | Writes the database as CSV files and as a SQL Server script for SSMS (and, with `--sqlite-dump`, as a SQLite SQL dump). |
 | `run_all.sh` | Rebuilds the database from `data/raw/`, runs the checks and writes the exports. |
 | `results/` | Output of the last validation run. |
+| `DATA_DICTIONARY.md` | Every table, column, view and check of the PostgreSQL database, with types, constraints and source fields. |
 
 Sources (put them in `pipeline/data/raw/`, which is git-ignored):
 
