@@ -78,7 +78,7 @@ python console.py --open       # interactive 3D console   -> console.html
 python visualize.py --open     # static 3D encounter map  -> index.html
 python simulate.py --open      # animated orbital playback -> simulation.html
 python report.py --open        # engine evidence & results -> results.html
-python test_sentinel.py        # 34 correctness tests, no pytest required
+python test_sentinel.py        # 37 correctness tests, no pytest required
 ```
 
 ### Useful invocations
@@ -115,7 +115,7 @@ orbit-sentinels/
 ├── simulate.py        Animated orbital playback -> simulation.html
 ├── report.py          Evidence + validation dashboard -> results.html
 ├── test_sentinel.py   Correctness tests
-└── pipeline/          Ingestion into SQLite (see pipeline/README.md)
+└── pipeline/          Ingestion into PostgreSQL, MongoDB raw store, daily job (see pipeline/README.md)
 ```
 
 Data flows `Ingestion -> SatrecArray -> cKDTree -> Conjunction Log -> Metrics`.
