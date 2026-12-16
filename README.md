@@ -5,6 +5,25 @@ LEO satellite and debris conjunctions over a rolling 72-hour window.
 
 Orbital data: U.S. Space Command, via Space-Track.org.
 
+## Assessment 2 results · 9 December 2026
+
+The engine screened **28,810 objects** over 72 hours in **179 seconds** on 12 worker processes.
+Of the 32,321 objects in low Earth orbit, the screen included those with orbital periods
+under 225 minutes and element sets no more than 14 days old.
+
+| Measure | December run |
+|---|---:|
+| One-minute time steps | 4,320 |
+| Positions computed | 124,459,200 |
+| Encounters within 5 km | 160,862 |
+| Encounters under 1 km | 13,592 |
+
+The [PostgreSQL v2 pipeline](pipeline/README.md) links each run to its catalog snapshot.
+MongoDB preserves the source records. The report uses the 9 December run for analysis
+and a separate 11 December run for selected console demonstrations.
+
+## Engine design
+
 The design target is throughput. Two bottlenecks decide whether a full-catalog
 screen is feasible in Python, and both are pushed out of the interpreter:
 
@@ -19,7 +38,7 @@ actually decides whether the output is worth anything. See
 
 ---
 
-## Results from a full run
+## Historical benchmark · September 2026
 
 72-hour forecast, 1-minute steps, 5 km screening threshold, whole LEO catalog,
 across 22 CPU cores. These numbers come from a run in September 2026, with the
