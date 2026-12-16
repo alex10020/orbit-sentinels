@@ -1,56 +1,32 @@
 # Ingestion pipeline
 
-Loads the project's sources into a SQLite database that follows the data dictionary.
+## PostgreSQL v2 quick start
 
-| File | Purpose |
-|---|---|
-| `ingest.py` | Extract, validate and load each source file in one transaction. Re-runs skip files already loaded (SHA256 hash). Bad records go to `ingest_reject`. |
-| `validate.py` | Runs every named query in `sql/03_validation.sql` and prints the results. |
-| `sql/01_schema.sql` | Tables, constraints, indexes. |
-| `sql/02_generated.sql` | Datasets generated in SQL (forecast time grid, regimes, object types) and curated views. |
-| `sql/03_validation.sql` | Validation checks and example downstream queries. |
-| `export.py` | Writes the database as CSV files and as a SQL Server script for SSMS (and, with `--sqlite-dump`, as a SQLite SQL dump). |
-| `run_all.sh` | Rebuilds the database from `data/raw/`, runs the checks and writes the exports. |
-| `results/` | Output of the last validation run. |
-| `DATA_DICTIONARY.md` | Every table, column, view and check of the PostgreSQL database, with types, constraints and source fields. |
+Assessment 2 uses PostgreSQL for the 31 October and 9 December 2026 snapshots.
+MongoDB stores the original Space-Track records. The December run produced 160,862
+alerts from 28,810 screened objects.
 
-Sources (put them in `pipeline/data/raw/`, which is git-ignored):
-
-- GP catalog, JSON: Space-Track `class/gp`
-- Boxscore, CSV: Space-Track `class/boxscore` (not basic SSA data, not redistributed)
-- Conjunction alerts, CSV: `python main.py --full` in the repository root
-- Public CDMs, JSON: Space-Track `class/cdm_public` (loader written, data pending, not redistributed)
+Run these commands from the repository root with PostgreSQL available, the PG settings
+from `.env.example` configured in `.env`, and authorized source files in `pipeline/data/raw/`.
 
 ```bash
-python pipeline/ingest.py --db pipeline/db/orbital_sentinel.db \
-  --gp pipeline/data/raw/gp_catalog_20261031.json \
-  --boxscore pipeline/data/raw/boxscore_20261031.csv --boxscore-date 2026-10-31 \
-  --alerts pipeline/data/raw/conjunction_alerts_20261031T161840Z.csv \
-  --engine-run-id 20261031T161840Z --window-start "2026-10-31 16:18:40"
-python pipeline/validate.py --db pipeline/db/orbital_sentinel.db
-python pipeline/export.py --db pipeline/db/orbital_sentinel.db --out pipeline/db/export
+pip install -r pipeline/pg/requirements.txt
+python pipeline/pg/load.py --landing pipeline/data/raw
+python pipeline/pg/pc.py
+python pipeline/pg/validate.py
 ```
 
-Or all three in one go, with no Space Track account needed once the raw files
-are in `data/raw/`:
+For SSMS, run `python pipeline/pg/export_mssql.py`. It writes CSVs and a SQL Server
+script to `pipeline/db/export_v2/`. Create a native backup separately in SQL Server
+after loading and checking the database.
 
-```bash
-bash pipeline/run_all.sh
-```
+[PostgreSQL details](#postgresql-version-several-snapshots) · [MongoDB](#raw-store-mongodb) · [Daily job](#daily-job)
 
-### Opening the database
 
-- **SQLite** (`db/orbital_sentinel.db`): open directly in DBeaver, DB Browser for
-  SQLite or the `sqlite3` shell. `export.py --sqlite-dump` also writes it as a
-  plain SQL dump.
-- **SQL Server / SSMS**: copy `db/export/csv/` to a folder the SQL Server service
-  can read, set `@csv_dir` at the top of `db/export/orbital_sentinel_mssql.sql`
-  and run the script (SQL Server 2017 or newer). It creates the tables with the
-  same constraints, loads the CSVs, rebuilds the SQL generated tables and views,
-  and ends with a short validation.
-- **CSV**: `db/export/csv/` has one file per table, for Excel or any other tool.
 
 ### PostgreSQL version (several snapshots)
+
+See the [data dictionary](DATA_DICTIONARY.md) for tables, columns, views and validation checks.
 
 `pipeline/pg/` keeps every catalog download as its own snapshot (31 Oct and 9 Dec so far)
 in one PostgreSQL database. Connection settings come from the `PG*` lines in `.env`
@@ -133,6 +109,59 @@ The schedule runs at 18:30 UTC, after Space-Track's daily boxscore update at
 17:00 UTC, and respects its limits (GP at most once an hour). Nothing is
 scheduled until you run `--install-schedule`.
 
-The SQLite version needs only the Python standard library.
+<details>
+<summary>Legacy SQLite v1 setup for Assessment 1</summary>
+
+The first implementation used SQLite for a single snapshot and requires only the Python standard library.
+
+| File | Purpose |
+|---|---|
+| `ingest.py` | Extract, validate and load each source file in one transaction. Re-runs skip files already loaded (SHA256 hash). Bad records go to `ingest_reject`. |
+| `validate.py` | Runs every named query in `sql/03_validation.sql` and prints the results. |
+| `sql/01_schema.sql` | Tables, constraints, indexes. |
+| `sql/02_generated.sql` | Datasets generated in SQL (forecast time grid, regimes, object types) and curated views. |
+| `sql/03_validation.sql` | Validation checks and example downstream queries. |
+| `export.py` | Writes the database as CSV files and as a SQL Server script for SSMS (and, with `--sqlite-dump`, as a SQLite SQL dump). |
+| `run_all.sh` | Rebuilds the database from `data/raw/`, runs the checks and writes the exports. |
+| `results/` | Output of the last validation run. |
+
+Sources (put them in `pipeline/data/raw/`, which is git-ignored):
+
+- GP catalog, JSON: Space-Track `class/gp`
+- Boxscore, CSV: Space-Track `class/boxscore` (not basic SSA data, not redistributed)
+- Conjunction alerts, CSV: `python main.py --full` in the repository root
+- Public CDMs, JSON: Space-Track `class/cdm_public` (absent from the October snapshot, not redistributed)
+
+```bash
+python pipeline/ingest.py --db pipeline/db/orbital_sentinel.db \
+  --gp pipeline/data/raw/gp_catalog_20261031.json \
+  --boxscore pipeline/data/raw/boxscore_20261031.csv --boxscore-date 2026-10-31 \
+  --alerts pipeline/data/raw/conjunction_alerts_20261031T161840Z.csv \
+  --engine-run-id 20261031T161840Z --window-start "2026-10-31 16:18:40"
+python pipeline/validate.py --db pipeline/db/orbital_sentinel.db
+python pipeline/export.py --db pipeline/db/orbital_sentinel.db --out pipeline/db/export
+```
+
+Or all three in one go, with no Space Track account needed once the raw files
+are in `data/raw/`:
+
+```bash
+bash pipeline/run_all.sh
+```
+
+### Opening the database
+
+- **SQLite** (`db/orbital_sentinel.db`): open directly in DBeaver, DB Browser for
+  SQLite or the `sqlite3` shell. `export.py --sqlite-dump` also writes it as a
+  plain SQL dump.
+- **SQL Server / SSMS**: copy `db/export/csv/` to a folder the SQL Server service
+  can read, set `@csv_dir` at the top of `db/export/orbital_sentinel_mssql.sql`
+  and run the script (SQL Server 2017 or newer). It creates the tables with the
+  same constraints, loads the CSVs, rebuilds the SQL generated tables and views,
+  and ends with a short validation.
+- **CSV**: `db/export/csv/` has one file per table, for Excel or any other tool.
+
+</details>
 
 Orbital data: U.S. Space Command, via Space-Track.org.
+
